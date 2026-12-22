@@ -57,6 +57,18 @@ test("loginWithPassword surfaces bad credentials without echoing the password", 
   );
 });
 
+test("loginWithPassword treats a 400 from Splitwise as rejected credentials", async () => {
+  // live Splitwise returns HTTP 400 (not 401) for a wrong password
+  await assert.rejects(
+    loginWithPassword("a@b.c", "wrongpw", async () => Response.json({ error: "Invalid email or password" }, { status: 400 })),
+    (error: unknown) => {
+      assert.ok(error instanceof SplitwiseError);
+      assert.equal(error.code, "AUTHENTICATION");
+      return true;
+    },
+  );
+});
+
 test("credentials round-trip through a 0600 file and reject garbage", () => {
   const dir = mkdtempSync(join(tmpdir(), "swm-"));
   const path = join(dir, "credentials.json");
