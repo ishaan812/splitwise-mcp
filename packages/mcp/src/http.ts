@@ -84,24 +84,35 @@ export type HostedServerOptions = {
   env?: NodeJS.ProcessEnv;
 };
 
-function hasAuth(env: NodeJS.ProcessEnv): boolean {
-  if (env.SPLITWISE_OAUTH_TOKEN && env.SPLITWISE_OAUTH_SECRET) return true;
-  if (env.SPLITWISE_API_KEY?.trim()) return true;
-  try {
-    return loadCredentials(credentialsPath(env)) !== undefined;
-  } catch {
-    return false;
-  }
-}
+type HostedAuth =
+  | { kind: "oauth"; oauth: OAuthTokenPair; key: string }
+  | { kind: "apiKey"; apiKey: string; key: string };
 
-function currentClient(fetchImpl: typeof fetch | undefined, env: NodeJS.ProcessEnv): SplitwiseClient | undefined {
-  if (!hasAuth(env)) return undefined;
+// The UI-managed credentials file is the most recent operator intent, so it
+// wins over environment variables in hosted mode (the opposite order from
+// fromEnv, which non-interactive uses rely on).
+function resolveHostedAuth(env: NodeJS.ProcessEnv): HostedAuth | undefined {
   try {
-    return SplitwiseClient.fromEnv(env, fetchImpl ? { fetch: fetchImpl } : {});
+    const file = loadCredentials(credentialsPath(env));
+    if (file) return { kind: "oauth", oauth: file, key: `file:${file.token}` };
   } catch {
     return undefined;
   }
+  if (env.SPLITWISE_OAUTH_TOKEN && env.SPLITWISE_OAUTH_SECRET) {
+    const oauth = { token: env.SPLITWISE_OAUTH_TOKEN, tokenSecret: env.SPLITWISE_OAUTH_SECRET };
+    return { kind: "oauth", oauth, key: `env:${oauth.token}` };
+  }
+  const apiKey = env.SPLITWISE_API_KEY?.trim();
+  if (apiKey) return { kind: "apiKey", apiKey, key: `key:${apiKey}` };
+  return undefined;
 }
+
+function readOnlyFromEnv(env: NodeJS.ProcessEnv): boolean {
+  const setting = env.SPLITWISE_READ_ONLY?.trim().toLowerCase();
+  return setting === "1" || setting === "true";
+}
+
+const loopback = (address: string | undefined) => address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
 
 /** Full hosted server: login UI + bearer-protected streamable HTTP MCP endpoint. */
 export function createHostedServer({ token, fetchImpl, env = process.env }: HostedServerOptions): Server {
@@ -110,17 +121,52 @@ export function createHostedServer({ token, fetchImpl, env = process.env }: Host
   if (!/^[\x21-\x7e]{24,}$/.test(token)) {
     throw new SplitwiseError("AUTHENTICATION", "Set SPLITWISE_MCP_HTTP_TOKEN to a separate random token of at least 24 characters.");
   }
+  // Disconnect disables auth entirely until the next UI login, even when
+  // environment variables would otherwise keep an account connected.
+  let loggedOut = false;
+  // Clients are cached by credential identity so the process-local duplicate
+  // protection in the client spans separate MCP requests; a credential change
+  // (login, logout, manual file edit) builds a fresh one.
+  let cachedKey: string | undefined;
+  let cachedClient: SplitwiseClient | undefined;
+  const currentClient = (): SplitwiseClient | undefined => {
+    if (loggedOut) return undefined;
+    const auth = resolveHostedAuth(env);
+    if (!auth) {
+      cachedKey = undefined;
+      cachedClient = undefined;
+      return undefined;
+    }
+    if (auth.key !== cachedKey) {
+      const options = { readOnly: readOnlyFromEnv(env), ...(fetchImpl ? { fetch: fetchImpl } : {}) };
+      cachedClient = auth.kind === "oauth"
+        ? new SplitwiseClient({ oauth: auth.oauth, ...options })
+        : new SplitwiseClient({ apiKey: auth.apiKey, ...options });
+      cachedKey = auth.key;
+    }
+    return cachedClient;
+  };
   return createHttpServer(async (request, response) => {
-    const url = new URL(request.url ?? "/", "http://localhost");
     try {
+      const url = new URL(request.url ?? "/", "http://localhost");
       if (url.pathname === "/mcp") {
-        const client = currentClient(fetchImpl, env);
+        const client = currentClient();
         if (!client) {
           response.writeHead(503, { "Content-Type": "application/json" })
             .end(JSON.stringify({ error: "No Splitwise account connected. Open the server's root page to log in." }));
           return;
         }
         await handleMcp(createToolset(client), token, request, response);
+        return;
+      }
+
+      // The UI is the operator's console: loopback only, even when the server
+      // is exposed for remote agents. Remote operators reach it through an SSH
+      // tunnel or their private network's loopback, never directly — otherwise
+      // any visitor with a Splitwise account could log in, read the shared
+      // bearer, see account details, or disconnect the operator's account.
+      if (!loopback(request.socket.remoteAddress)) {
+        response.writeHead(403).end();
         return;
       }
 
@@ -144,6 +190,7 @@ export function createHostedServer({ token, fetchImpl, env = process.env }: Host
           return;
         }
         saveCredentials(pair, credentialsPath(env));
+        loggedOut = false;
         const name = [me.first_name, me.last_name].filter(Boolean).join(" ") || "Splitwise user";
         const host = request.headers.host ?? "127.0.0.1";
         const id = randomBytes(16).toString("hex");
@@ -159,6 +206,7 @@ export function createHostedServer({ token, fetchImpl, env = process.env }: Host
 
       if (url.pathname === "/logout" && request.method === "POST") {
         rmSync(credentialsPath(env), { force: true });
+        loggedOut = true;
         html(response, loginPage());
         return;
       }
@@ -173,7 +221,7 @@ export function createHostedServer({ token, fetchImpl, env = process.env }: Host
       }
 
       if (url.pathname === "/" && request.method === "GET") {
-        const client = currentClient(fetchImpl, env);
+        const client = currentClient();
         if (!client) {
           html(response, loginPage());
           return;

@@ -150,3 +150,77 @@ test("http token is generated once, persisted 0600, and reused", async () => {
     if (home === undefined) delete process.env.HOME; else process.env.HOME = home;
   }
 });
+
+test("duplicate create protection spans separate MCP requests in hosted mode", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sw-hosted-"));
+  const env = freshEnv(dir);
+  let creates = 0;
+  const counting = async (input: unknown): Promise<Response> => {
+    const url = new URL(String(input));
+    const path = url.pathname.replace("/api/v3.0/", "");
+    if (path === "get_direct_access_token") return Response.json({ oauth_token: "tok123", oauth_secret: "sec123" });
+    if (path === "get_current_user") return Response.json({ user: me });
+    if (path === "get_friends") return Response.json({ friends: [] });
+    if (path === "get_groups") return Response.json({ groups: [] });
+    if (path === "create_expense") { creates += 1; return Response.json({ expenses: [{ id: 99, description: "Tea", cost: "3.01" }], errors: {} }); }
+    return Response.json({}, { status: 404 });
+  };
+  const { base, close } = await startServer({ fetchImpl: counting as typeof fetch, env });
+  const client = new Client({ name: "fixture", version: "0" });
+  try {
+    await fetch(`${base}/login`, {
+      method: "POST", body: new URLSearchParams({ email: "ada@example.test", password: "correct horse" }),
+    });
+    const url = new URL(`${base}/mcp`);
+    await client.connect(new StreamableHTTPClientTransport(url, {
+      requestInit: { headers: { Authorization: `Bearer ${TOKEN}` } },
+    }));
+    const args = { description: "Tea", cost: "3.01", currency_code: "USD", split: { method: "equal", participants: [{ person: "me" }] }, dry_run: false };
+    const first = await client.callTool({ name: "create_expense", arguments: args });
+    assert.equal((first.structuredContent as { ok: boolean }).ok, true);
+    // a separate MCP request with an identical payload must hit the same client's duplicate guard
+    const second = await client.callTool({ name: "create_expense", arguments: args });
+    const failure = second.structuredContent as { ok: boolean; error?: { code: string } };
+    assert.equal(failure.ok, false);
+    assert.equal(failure.error?.code, "DUPLICATE_CREATE");
+    assert.equal(creates, 1);
+  } finally {
+    await client.close().catch(() => {});
+    await close();
+  }
+});
+
+test("logout disconnects even when auth comes from environment variables", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sw-hosted-"));
+  const env = {
+    ...freshEnv(dir),
+    SPLITWISE_OAUTH_TOKEN: "env-tok", SPLITWISE_OAUTH_SECRET: "env-sec",
+  };
+  const { base, close } = await startServer({ fetchImpl: mockFetch() as typeof fetch, env });
+  try {
+    const headers = { Authorization: `Bearer ${TOKEN}` };
+    assert.notEqual((await fetch(`${base}/mcp`, { method: "POST", headers })).status, 503); // auth present
+    await fetch(`${base}/logout`, { method: "POST" });
+    assert.equal((await fetch(`${base}/mcp`, { method: "POST", headers })).status, 503);
+  } finally { await close(); }
+});
+
+test("UI routes reject non-loopback clients while /mcp stays reachable", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sw-hosted-"));
+  const env = freshEnv(dir);
+  const server = createHostedServer({ token: TOKEN, fetchImpl: mockFetch() as typeof fetch, env });
+  await new Promise<void>(resolve => { server.listen(0, "0.0.0.0", resolve); });
+  const addr = server.address();
+  assert.ok(addr && typeof addr === "object");
+  const lan = Object.values((await import("node:os")).networkInterfaces()).flat()
+    .find(i => i && i.family === "IPv4" && !i.internal)?.address;
+  try {
+    if (!lan) return; // no non-loopback interface in this environment
+    const page = await fetch(`http://${lan}:${addr.port}/`);
+    assert.equal(page.status, 403);
+    const mcp = await fetch(`http://${lan}:${addr.port}/mcp`, { method: "POST" });
+    assert.notEqual(mcp.status, 403); // 503 without auth or 401 without bearer — but never the UI block
+  } finally {
+    await new Promise<void>((resolve, reject) => { server.close(e => e ? reject(e) : resolve()); });
+  }
+});
