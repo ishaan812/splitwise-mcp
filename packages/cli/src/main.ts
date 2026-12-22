@@ -1,43 +1,57 @@
 #!/usr/bin/env node
-import { createInterface } from "node:readline";
 import {
   loginWithPassword, saveCredentials, SplitwiseClient, SplitwiseError,
 } from "@splitwise-mcp/core";
 import { createToolset, toolFailure } from "@splitwise-mcp/server";
 
-function makePrompter() {
-  const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: Boolean(process.stdin.isTTY) });
-  const buffered: string[] = [];
-  const waiters: ((line: string) => void)[] = [];
-  let hidden = false;
-  const stream = rl as unknown as { _writeToOutput?: (s: string) => void };
-  if (stream._writeToOutput) {
-    const write = stream._writeToOutput.bind(stream);
-    stream._writeToOutput = (chunk: string) => write(hidden ? "*".repeat(chunk.length) : chunk);
-  }
-  rl.on("line", line => {
-    const take = waiters.shift();
-    if (take) take(line); else buffered.push(line);
+// Reads both login fields char by char, switching to the password the moment the
+// email's newline arrives — even inside a single pasted chunk — so password
+// characters are never echoed to the terminal, including from a combined paste.
+function readLoginFields(): Promise<{ email: string; password: string }> {
+  return new Promise(resolve => {
+    const input = process.stdin;
+    if (input.isTTY) input.setRawMode(true);
+    input.resume();
+    input.setEncoding("utf8");
+    process.stdout.write("Splitwise email: ");
+    let stage: "email" | "password" | "done" = "email";
+    let email = "";
+    let password = "";
+    const onData = (chunk: string) => {
+      for (const c of chunk) {
+        if (stage === "done") break;
+        if (c === "\x03") { process.stdout.write("\n"); process.exit(130); }
+        if (c === "\r" || c === "\n") {
+          if (stage === "email") {
+            stage = "password";
+            process.stdout.write("\nPassword (typed once, stored nowhere): ");
+          } else if (stage === "password") {
+            stage = "done";
+          }
+        } else if (c === "\x7f" || c === "\b") {
+          if (stage === "email") { email = email.slice(0, -1); process.stdout.write("\b \b"); }
+          else password = password.slice(0, -1);
+        } else if (stage === "email") {
+          email += c;
+          process.stdout.write(c);
+        } else {
+          password += c;
+        }
+      }
+      if (stage === "done") {
+        input.off("data", onData);
+        if (input.isTTY) input.setRawMode(false);
+        input.pause();
+        process.stdout.write("\n");
+        resolve({ email: email.trim(), password });
+      }
+    };
+    input.on("data", onData);
   });
-  return {
-    close: () => rl.close(),
-    ask(questionText: string, hide = false): Promise<string> {
-      process.stdout.write(questionText);
-      hidden = hide;
-      return new Promise(resolve => {
-        const take = (line: string) => { hidden = false; if (hide) process.stdout.write("\n"); resolve(line); };
-        const pending = buffered.shift();
-        if (pending !== undefined) take(pending); else waiters.push(take);
-      });
-    },
-  };
 }
 
 async function login() {
-  const prompter = makePrompter();
-  const email = await prompter.ask("Splitwise email: ");
-  const password = await prompter.ask("Password (typed once, stored nowhere): ", true);
-  prompter.close();
+  const { email, password } = await readLoginFields();
   const credentials = await loginWithPassword(email, password);
   const path = saveCredentials(credentials);
   const me = await new SplitwiseClient({ oauth: credentials }).currentUser();
