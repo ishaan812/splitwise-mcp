@@ -193,7 +193,7 @@ test("duplicate create protection spans separate MCP requests in hosted mode", a
 
 test("logout disconnects even when auth comes from environment variables", async () => {
   const dir = mkdtempSync(join(tmpdir(), "sw-hosted-"));
-  const env = {
+  const env: NodeJS.ProcessEnv = {
     ...freshEnv(dir),
     SPLITWISE_OAUTH_TOKEN: "env-tok", SPLITWISE_OAUTH_SECRET: "env-sec",
   };
@@ -270,7 +270,7 @@ test("pages served to a foreign Host header (DNS rebinding) are rejected", async
 
 test("a malformed credentials file does not block the environment OAuth pair", async () => {
   const dir = mkdtempSync(join(tmpdir(), "sw-hosted-"));
-  const env = {
+  const env: NodeJS.ProcessEnv = {
     ...freshEnv(dir),
     SPLITWISE_OAUTH_TOKEN: "env-tok", SPLITWISE_OAUTH_SECRET: "env-sec",
   };
@@ -308,7 +308,7 @@ function tokenUserFetch(input: unknown, init?: { headers?: Record<string, string
 
 test("the environment OAuth pair beats the shared credentials file", async () => {
   const dir = mkdtempSync(join(tmpdir(), "sw-hosted-"));
-  const env = {
+  const env: NodeJS.ProcessEnv = {
     ...freshEnv(dir),
     SPLITWISE_OAUTH_TOKEN: "env-tok", SPLITWISE_OAUTH_SECRET: "env-sec",
   };
@@ -326,7 +326,7 @@ test("the environment OAuth pair beats the shared credentials file", async () =>
 
 test("a UI login during the process overrides the environment OAuth pair", async () => {
   const dir = mkdtempSync(join(tmpdir(), "sw-hosted-"));
-  const env = {
+  const env: NodeJS.ProcessEnv = {
     ...freshEnv(dir),
     SPLITWISE_OAUTH_TOKEN: "env-tok", SPLITWISE_OAUTH_SECRET: "env-sec",
   };
