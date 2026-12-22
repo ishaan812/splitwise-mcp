@@ -89,6 +89,7 @@ export async function loginWithPassword(
   if (!response.ok || typeof body.oauth_token !== "string" || typeof body.oauth_secret !== "string") {
     const detail = [body.errors, body.error, body.message]
       .flatMap(v => (v && typeof v === "object" ? Object.values(v) : [v]))
+      .flat()
       .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
       .join("; ");
     // The inputs were validated non-empty above, so a 400/401/403 from this

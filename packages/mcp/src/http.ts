@@ -286,7 +286,7 @@ export function createHostedServer({
         } catch (error) {
           const status = error instanceof SplitwiseError && typeof error.context.status === "number" ? ` (HTTP ${error.context.status})` : "";
           const message = error instanceof SplitwiseError && error.code === "AUTHENTICATION"
-            ? `Splitwise rejected those credentials${status}.` : `Could not reach Splitwise${status} — try again.`;
+            ? `Splitwise rejected those credentials${status}${error.message.startsWith("Splitwise login failed") ? "." : `: ${error.message}`}` : `Could not reach Splitwise${status} — try again.`;
           html(response, loginPage(message), 401);
           return;
         }

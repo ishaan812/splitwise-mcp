@@ -106,7 +106,7 @@ test("bad splitwise credentials show an error and write nothing", async () => {
       method: "POST", body: new URLSearchParams({ email: "ada@example.test", password: "wrong" }),
     });
     assert.equal(res.status, 401);
-    assert.match(await res.text(), /rejected those credentials/);
+    assert.match(await res.text(), /rejected those credentials \(HTTP 401\): Invalid login/);
     assert.ok(!existsSync(env.SPLITWISE_CREDENTIALS_FILE as string));
   } finally { await close(); }
 });
