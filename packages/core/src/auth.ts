@@ -91,8 +91,12 @@ export async function loginWithPassword(
       .flatMap(v => (v && typeof v === "object" ? Object.values(v) : [v]))
       .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
       .join("; ");
+    // The inputs were validated non-empty above, so a 400/401/403 from this
+    // endpoint means Splitwise rejected the credentials, not a malformed
+    // request. (Live Splitwise returns 400 for a wrong password.)
+    const rejected = [400, 401, 403].includes(response.status);
     throw new SplitwiseError(
-      response.status === 401 ? "AUTHENTICATION" : "API_ERROR",
+      rejected ? "AUTHENTICATION" : "API_ERROR",
       detail || `Splitwise login failed (HTTP ${response.status}).`,
       { status: response.status },
     );

@@ -92,21 +92,36 @@ Put this in `~/.cursor/mcp.json` (or a private, untracked `.cursor/mcp.json`). T
 
 ### Streamable HTTP
 
-Set a separate random `SPLITWISE_MCP_HTTP_TOKEN` of at least 24 characters and run `node packages/mcp/dist/main.js --http`. Point the client to `http://127.0.0.1:3217/mcp` and set its `Authorization: Bearer <your HTTP token>` header. For Cursor, the server entry can be:
+Run `node packages/mcp/dist/main.js --http` and open `http://127.0.0.1:3217/` in a browser. The login page exchanges your Splitwise email and password for an OAuth token (the password is never stored) and then shows you ready-to-paste credentials once:
+
+- **Option A** — a client config pointing agents at this server's MCP endpoint:
 
 ```json
 {
-  "url": "http://127.0.0.1:3217/mcp",
-  "headers": { "Authorization": "Bearer ${env:SPLITWISE_MCP_HTTP_TOKEN}" }
+  "mcpServers": {
+    "splitwise": {
+      "url": "http://127.0.0.1:3217/mcp",
+      "headers": { "Authorization": "Bearer <generated token>" }
+    }
+  }
 }
 ```
 
-This is a single-account, stateless, loopback-only server with a POST endpoint (no standalone SSE stream). `SPLITWISE_MCP_PORT` overrides the port. Do not expose it through a public proxy or reuse a Splitwise credential as the local HTTP token.
+- **Option B** — the raw `SPLITWISE_OAUTH_TOKEN`/`SPLITWISE_OAUTH_SECRET` pair, for agents that run their own local stdio server.
+
+The bearer token is generated once and stored in `~/.config/splitwise-mcp/http-token` (0600); set `SPLITWISE_MCP_HTTP_TOKEN` yourself to override it. Revisit the root page anytime for connection status or to disconnect the account.
+
+This is a single-account, stateless server with a POST endpoint (no standalone SSE stream). `SPLITWISE_MCP_PORT` overrides the port. By default it binds loopback only; `SPLITWISE_MCP_HOST` changes the bind address. If you expose it beyond loopback (e.g. `0.0.0.0` so cloud agents can reach it), know that there is no TLS: anyone who can reach the port can attempt logins, and the bearer token is the only protection on `/mcp` — prefer a private network, Tailscale, or an SSH tunnel, and never reuse a Splitwise credential as the HTTP token.
+
+## Agent guidance
+
+The server tells agents how to use it: the MCP `initialize` response carries instructions covering preview-then-approve writes, name resolution, decimal money, and what to do for each error code. The `setup_help` tool works even before an account is connected (the stdio server starts without credentials). It reports whether an account is connected and, if not, returns the setup steps for the agent to walk the user through. It never returns tokens.
 
 ## Tools
 
 | Tool | Arguments and behavior |
 | --- | --- |
+| `setup_help` | Report connection status and the steps to connect an account. Works without credentials. |
 | `whoami` | Show the authenticated account. |
 | `list_groups` | List groups and member IDs. |
 | `get_group` | Pass `group` to get members and original/simplified debts. |
