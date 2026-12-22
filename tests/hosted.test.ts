@@ -432,3 +432,57 @@ test("a pasted token pair connects the account without a password login", async 
     assert.equal((await callWhoami(base, bearer)).ok, true);
   } finally { await close(); }
 });
+
+test("a pasted confirmation link is confirmed from the server before the password login", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sw-hosted-"));
+  const calls: string[] = [];
+  let confirmed = false;
+  const fetchImpl = ((input: unknown, init?: { method?: string; body?: string; headers?: Record<string, string> }) => {
+    const url = new URL(String(input));
+    if (url.hostname === "www.splitwise.com") {
+      calls.push(`${init?.method ?? "GET"} ${url.pathname}`);
+      if ((init?.method ?? "GET") === "GET") {
+        return Promise.resolve(new Response('<form><input type="hidden" name="authenticity_token" value="tok123" /></form>',
+          { headers: { "Set-Cookie": "_session=abc; path=/; HttpOnly" } }));
+      }
+      assert.equal(init?.headers?.Cookie, "_session=abc");
+      assert.equal(new URLSearchParams(init?.body ?? "").get("authenticity_token"), "tok123");
+      confirmed = true;
+      return Promise.resolve(new Response("<p>Confirmation successful</p>"));
+    }
+    if (url.pathname.endsWith("get_direct_access_token") && !confirmed) {
+      return Promise.resolve(Response.json({ errors: { base: ["Please confirm this new login"] } }, { status: 400 }));
+    }
+    return multiFetch(input, init);
+  }) as typeof fetch;
+  const { base, close } = await startServer({ fetchImpl, env: freshEnv(dir) });
+  try {
+    const login = await fetch(`${base}/login`, {
+      method: "POST",
+      body: new URLSearchParams({ email: "ada@example.test", password: "pw", confirm_link: "https://www.splitwise.com/m/AbC123?platform=ios" }),
+    });
+    assert.equal(login.status, 200);
+    assert.deepEqual(calls, ["GET /m/AbC123", "POST /m/AbC123"]);
+    assert.equal(storedAccounts(dir).length, 1);
+  } finally { await close(); }
+});
+
+test("confirmation links outside splitwise.com are refused without being fetched", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sw-hosted-"));
+  let fetched = false;
+  const fetchImpl = ((input: unknown, init?: { body?: string; headers?: Record<string, string> }) => {
+    if (new URL(String(input)).hostname !== "secure.splitwise.com") fetched = true;
+    return multiFetch(input, init);
+  }) as typeof fetch;
+  const { base, close } = await startServer({ fetchImpl, env: freshEnv(dir) });
+  try {
+    const login = await fetch(`${base}/login`, {
+      method: "POST",
+      body: new URLSearchParams({ email: "ada@example.test", password: "pw", confirm_link: "http://169.254.169.254/m/x" }),
+    });
+    assert.equal(login.status, 400);
+    assert.match(await login.text(), /Could not confirm that link/);
+    assert.equal(fetched, false);
+    assert.equal(existsSync(join(dir, "accounts.json")), false);
+  } finally { await close(); }
+});

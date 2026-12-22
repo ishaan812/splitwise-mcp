@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
-  SplitwiseClient, SplitwiseError, credentialsPath, loadCredentials, loginWithPassword,
+  SplitwiseClient, SplitwiseError, confirmLoginLink, credentialsPath, loadCredentials, loginWithPassword,
   type OAuthTokenPair,
 } from "@splitwise-mcp/core";
 import { type Account, accountsPath, findByBearer, hashBearer, loadAccounts, newBearer, saveAccounts } from "./accounts.js";
@@ -294,6 +294,15 @@ export function createHostedServer({
         if (pasted ? !pastedToken || !pastedSecret : !email || !password) {
           html(response, homePage(listed(), pasted ? "Token and secret are both required." : "Email and password are required."), 400);
           return;
+        }
+        const confirmLink = form.get("confirm_link")?.trim() ?? "";
+        if (!pasted && confirmLink) {
+          try {
+            await confirmLoginLink(confirmLink, fetchImpl);
+          } catch (error) {
+            html(response, homePage(listed(), `Could not confirm that link: ${error instanceof Error ? error.message : String(error)}`), 400);
+            return;
+          }
         }
         let pair: OAuthTokenPair;
         let me;

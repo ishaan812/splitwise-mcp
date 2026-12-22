@@ -65,11 +65,15 @@ export function homePage(accounts: AccountSummary[], error?: string): string {
       <input type="email" id="email" name="email" required autocomplete="username" autofocus>
       <label for="password">Splitwise password</label>
       <input type="password" id="password" name="password" required autocomplete="current-password">
+      <label for="confirm_link">Confirmation link (only if Splitwise emailed you one)</label>
+      <input type="url" id="confirm_link" name="confirm_link" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://www.splitwise.com/m/...">
       <button type="submit">Log in</button>
       ${error ? `<div class="error">${esc(error)}</div>` : ""}
     </form>
     <div class="note">Each person connects their own account and gets their own MCP token, which reaches only
-    that account. The password is used once to fetch an OAuth token from Splitwise and is never stored.</div>
+    that account. The password is used once to fetch an OAuth token from Splitwise and is never stored.
+    If Splitwise asks you to confirm a new login, don't click the link in the email: paste it above with your email and
+    password and log in again, so this server confirms it from its own location.</div>
   </div>
   <div class="card">
     <form method="POST" action="/login">
