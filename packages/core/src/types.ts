@@ -2,6 +2,7 @@ export interface Person {
   id: number;
   first_name: string;
   last_name?: string | null;
+  email?: string;
 }
 
 export interface Balance {

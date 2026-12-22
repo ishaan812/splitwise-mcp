@@ -1,10 +1,72 @@
 #!/usr/bin/env node
-import { SplitwiseClient, SplitwiseError } from "@splitwise-mcp/core";
+import {
+  loginWithPassword, saveCredentials, SplitwiseClient, SplitwiseError,
+} from "@splitwise-mcp/core";
 import { createToolset, toolFailure } from "@splitwise-mcp/server";
 
+// Reads both login fields char by char, switching to the password the moment the
+// email's newline arrives — even inside a single pasted chunk — so password
+// characters are never echoed to the terminal, including from a combined paste.
+function readLoginFields(): Promise<{ email: string; password: string }> {
+  return new Promise(resolve => {
+    const input = process.stdin;
+    if (input.isTTY) input.setRawMode(true);
+    input.resume();
+    input.setEncoding("utf8");
+    process.stdout.write("Splitwise email: ");
+    let stage: "email" | "password" | "done" = "email";
+    let email = "";
+    let password = "";
+    const onData = (chunk: string) => {
+      for (const c of chunk) {
+        if (stage === "done") break;
+        if (c === "\x03") { process.stdout.write("\n"); process.exit(130); }
+        if (c === "\r" || c === "\n") {
+          if (stage === "email") {
+            stage = "password";
+            process.stdout.write("\nPassword (typed once, stored nowhere): ");
+          } else if (stage === "password") {
+            stage = "done";
+          }
+        } else if (c === "\x7f" || c === "\b") {
+          if (stage === "email") { email = email.slice(0, -1); process.stdout.write("\b \b"); }
+          else password = password.slice(0, -1);
+        } else if (stage === "email") {
+          email += c;
+          process.stdout.write(c);
+        } else {
+          password += c;
+        }
+      }
+      if (stage === "done") {
+        input.off("data", onData);
+        if (input.isTTY) input.setRawMode(false);
+        input.pause();
+        process.stdout.write("\n");
+        resolve({ email: email.trim(), password });
+      }
+    };
+    input.on("data", onData);
+  });
+}
+
+async function login() {
+  const { email, password } = await readLoginFields();
+  const credentials = await loginWithPassword(email, password);
+  const path = saveCredentials(credentials);
+  const me = await new SplitwiseClient({ oauth: credentials }).currentUser();
+  console.log(`Logged in as ${me.first_name ?? ""} ${me.last_name ?? ""} (${me.email}).`);
+  console.log(`Token saved to ${path} — revoke anytime at https://secure.splitwise.com/account → 'Your apps'.`);
+}
+
 async function main([name, raw = "{}", ...extra]: string[]) {
+  if (name === "login") {
+    if (extra.length || raw !== "{}") throw new SplitwiseError("INVALID_INPUT", "'splitwise login' takes no arguments.");
+    await login();
+    return;
+  }
   if (!name || name === "--help") {
-    console.log("Usage: splitwise <tool_name> '[JSON object]'\nSee README for tool names and arguments.");
+    console.log("Usage: splitwise login | <tool_name> '[JSON object]'\nSee README for tool names and arguments.");
     return;
   }
   const tools = createToolset(SplitwiseClient.fromEnv());

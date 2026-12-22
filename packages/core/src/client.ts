@@ -1,3 +1,5 @@
+import { APP_USER_AGENT, credentialsPath, formEncode, loadCredentials, oauth1Authorization } from "./auth.js";
+import type { OAuthTokenPair } from "./auth.js";
 import { SplitwiseError, responseError, retryAfterMs } from "./errors.js";
 import type { Category, Comment, Currency, Expense, ExpenseFilter, ExpensePatch, Friend, Group, NewExpense, Person } from "./types.js";
 
@@ -5,8 +7,13 @@ const BASE_URL = "https://secure.splitwise.com/api/v3.0/";
 const DUPLICATE_WINDOW_MS = 600_000;
 const MAX_RETRY_WAIT_MS = 15_000;
 
+export type SplitwiseAuth =
+  | { kind: "apiKey"; apiKey: string }
+  | { kind: "oauth"; oauth: OAuthTokenPair };
+
 type ClientOptions = {
-  apiKey: string;
+  apiKey?: string;
+  oauth?: OAuthTokenPair;
   readOnly?: boolean;
   fetch?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
@@ -38,17 +45,21 @@ function idPath(path: string, id: number, minimum = 1): string {
 
 export class SplitwiseClient {
   readonly readOnly: boolean;
-  readonly #apiKey: string;
+  readonly #auth: SplitwiseAuth;
   readonly #fetch: typeof fetch;
   readonly #sleep: (ms: number) => Promise<void>;
   readonly #now: () => number;
   readonly #creates = new Map<string, CreateAttempt>();
 
   constructor(options: ClientOptions) {
-    if (typeof options.apiKey !== "string" || !/^\S+$/.test(options.apiKey.trim())) {
-      throw new SplitwiseError("AUTHENTICATION", "Set SPLITWISE_API_KEY to a personal Splitwise API key.");
+    const apiKey = options.apiKey?.trim();
+    if (options.oauth) {
+      this.#auth = { kind: "oauth", oauth: options.oauth };
+    } else if (apiKey && /^\S+$/.test(apiKey)) {
+      this.#auth = { kind: "apiKey", apiKey };
+    } else {
+      throw new SplitwiseError("AUTHENTICATION", "Run 'splitwise login' or set SPLITWISE_OAUTH_TOKEN and SPLITWISE_OAUTH_SECRET.");
     }
-    this.#apiKey = options.apiKey.trim();
     this.readOnly = options.readOnly ?? false;
     this.#fetch = options.fetch ?? globalThis.fetch;
     this.#sleep = options.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
@@ -60,7 +71,12 @@ export class SplitwiseClient {
     if (setting !== undefined && !["1", "true", "0", "false"].includes(setting)) {
       throw new SplitwiseError("INVALID_INPUT", "SPLITWISE_READ_ONLY must be true, false, 1 or 0.");
     }
-    return new SplitwiseClient({ apiKey: env.SPLITWISE_API_KEY ?? "", readOnly: setting === "1" || setting === "true" });
+    const readOnly = setting === "1" || setting === "true";
+    const oauth = env.SPLITWISE_OAUTH_TOKEN && env.SPLITWISE_OAUTH_SECRET
+      ? { token: env.SPLITWISE_OAUTH_TOKEN, tokenSecret: env.SPLITWISE_OAUTH_SECRET }
+      : loadCredentials(credentialsPath(env));
+    if (oauth) return new SplitwiseClient({ oauth, readOnly });
+    return new SplitwiseClient({ apiKey: env.SPLITWISE_API_KEY ?? "", readOnly });
   }
 
   assertWritable(): void {
@@ -75,19 +91,28 @@ export class SplitwiseClient {
     for (const [key, value] of Object.entries(query ?? {})) {
       if (value !== undefined) url.searchParams.set(key, String(value));
     }
+    const method = data ? "POST" : "GET";
+    // POSTs are form-encoded: the official app sends form data and OAuth 1.0
+    // signs form parameters, which is the only combination verified live.
+    const form = formEncode(Object.fromEntries(url.searchParams));
+    const bodyParams = formEncode((data ?? {}) as Record<string, unknown>);
+    const authorization = () => this.#auth.kind === "apiKey"
+      ? `Bearer ${this.#auth.apiKey}`
+      : oauth1Authorization(method, url.origin + url.pathname, { ...form, ...bodyParams }, this.#auth.oauth);
     let remainingWait = MAX_RETRY_WAIT_MS;
     for (let attempt = 0; ; attempt++) {
       let response: Response;
       let raw: string;
       try {
         response = await this.#fetch(url, {
-          method: data ? "POST" : "GET",
+          method,
           headers: {
-            Authorization: `Bearer ${this.#apiKey}`,
+            Authorization: authorization(),
             Accept: "application/json",
-            ...(data ? { "Content-Type": "application/json" } : {}),
+            "User-Agent": APP_USER_AGENT,
+            ...(data ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
           },
-          body: data ? JSON.stringify(data) : undefined,
+          body: data ? new URLSearchParams(bodyParams).toString() : undefined,
           redirect: "error",
           signal: AbortSignal.timeout(15_000),
         });
@@ -150,7 +175,9 @@ export class SplitwiseClient {
 
   async createExpense(payload: NewExpense, idempotencyKey?: string): Promise<Expense> {
     this.assertWritable();
-    const fingerprint = JSON.stringify(Object.entries(payload).filter(([, value]) => value !== undefined)
+    // Fingerprint the wire representation, not the input: omitted keys are
+    // dropped and nulls become empty strings, exactly as formEncode sends them.
+    const fingerprint = JSON.stringify(Object.entries(formEncode(payload as unknown as Record<string, unknown>))
       .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
     const now = this.#now();
     for (const [signature, entry] of this.#creates) {

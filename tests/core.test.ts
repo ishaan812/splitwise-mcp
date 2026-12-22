@@ -108,3 +108,13 @@ test("do not retry an uncertain create, but permit correcting a rejected create"
   await assert.rejects(client.createExpense(payload), { code: "DUPLICATE_CREATE" });
   assert.equal(calls, 2);
 });
+
+test("duplicate guard fingerprints match the wire representation for null keys", async () => {
+  const client = new SplitwiseClient({ apiKey: "fixture-token", fetch: async () => Response.json({ expenses: [expense], errors: {} }) });
+  const base = { group_id: 3, cost: "3.01", description: "Tea" };
+  await client.createExpense({ ...base, details: null });
+  // null and empty string encode identically on the wire, so they are duplicates;
+  // omitting the key is a different wire request and may be retried.
+  await assert.rejects(client.createExpense({ ...base, details: "" }), { code: "DUPLICATE_CREATE" });
+  assert.equal((await client.createExpense(base)).id, 30);
+});

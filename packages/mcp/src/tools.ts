@@ -13,7 +13,7 @@ const dayOrInstant = z.union([z.iso.date(), z.iso.datetime({ offset: true })])
   .transform(value => new Date(value).toISOString());
 const money = z.string().regex(/^\d{1,18}(\.\d{1,2})?$/);
 const currency = z.string().regex(/^[a-zA-Z]{3}$/).transform(value => value.toUpperCase());
-const preview = z.boolean().default(false).describe("Validate and preview without writing to Splitwise.");
+const preview = z.boolean().default(true).describe("Preview without writing to Splitwise; pass dry_run: false to actually write.");
 const idempotencyKey = z.string().trim().min(1).max(128).optional();
 const expenseFields = {
   description: z.string().trim().min(1).max(255),
