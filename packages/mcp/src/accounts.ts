@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { credentialsPath, type OAuthTokenPair } from "@splitwise-mcp/core";
 
@@ -39,8 +39,11 @@ export function loadAccounts(path: string): Account[] {
 
 export function saveAccounts(path: string, accounts: Account[]): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileSync(path, JSON.stringify(accounts, null, 2) + "\n", { mode: 0o600 });
-  chmodSync(path, 0o600);
+  // Write-then-rename, so a failed write (e.g. a full disk) leaves the previous file intact.
+  const temp = `${path}.${process.pid}.tmp`;
+  writeFileSync(temp, JSON.stringify(accounts, null, 2) + "\n", { mode: 0o600 });
+  chmodSync(temp, 0o600);
+  renameSync(temp, path);
 }
 
 export function findByBearer(accounts: Account[], bearer: string): Account | undefined {
