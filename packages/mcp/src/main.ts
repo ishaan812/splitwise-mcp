@@ -25,7 +25,11 @@ async function main(args: string[]) {
     throw new SplitwiseError("INVALID_INPUT", "Use a different token for local HTTP and for the Splitwise API.");
   }
   const token = loadOrCreateHttpToken();
-  const server = createHostedServer({ token, hostname: host });
+  const server = createHostedServer({
+    token, hostname: host,
+    publicUrl: process.env.SPLITWISE_MCP_PUBLIC_URL || undefined,
+    uiPassword: process.env.SPLITWISE_MCP_UI_PASSWORD || undefined,
+  });
   server.on("error", () => {
     console.error("Could not start the Splitwise MCP HTTP server. Check that the port is available.");
     process.exitCode = 1;

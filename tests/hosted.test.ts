@@ -26,7 +26,7 @@ function mockFetch(behavior: { loginOk?: boolean } = {}) {
   };
 }
 
-async function startServer(options: { fetchImpl?: typeof fetch; env: NodeJS.ProcessEnv; hostname?: string }) {
+async function startServer(options: { fetchImpl?: typeof fetch; env: NodeJS.ProcessEnv; hostname?: string; publicUrl?: string; uiPassword?: string }) {
   const server = createHostedServer({ token: TOKEN, ...options });
   await new Promise<void>(resolve => { server.listen(0, "127.0.0.1", resolve); });
   const addr = server.address();
@@ -389,4 +389,48 @@ test("correcting only the stored OAuth secret rebuilds the client", async () => 
     await client.close().catch(() => {});
     await close();
   }
+});
+
+test("a UI password opens the console to remote browsers behind Basic auth and uses the public URL", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sw-hosted-"));
+  const env = freshEnv(dir);
+  const uiPassword = "ui-password-for-tests-0123";
+  const { base, server, close } = await startServer({
+    fetchImpl: mockFetch() as typeof fetch, env, uiPassword, publicUrl: "https://splitwise.example.test",
+  });
+  const basic = (password: string) => ({ Authorization: `Basic ${Buffer.from(`admin:${password}`).toString("base64")}` });
+  try {
+    const anonymous = await fetch(`${base}/`);
+    assert.equal(anonymous.status, 401);
+    assert.match(anonymous.headers.get("www-authenticate") ?? "", /^Basic /);
+    assert.equal((await fetch(`${base}/`, { headers: basic("wrong-password-xxxxxxx") })).status, 401);
+    assert.equal((await fetch(`${base}/login`, {
+      method: "POST", body: new URLSearchParams({ email: "ada@example.test", password: "correct horse" }),
+    })).status, 401);
+    assert.equal((await fetch(`${base}/`, { headers: basic(uiPassword) })).status, 200);
+
+    const res = await fetch(`${base}/login`, {
+      method: "POST", headers: basic(uiPassword),
+      body: new URLSearchParams({ email: "ada@example.test", password: "correct horse" }),
+    });
+    assert.equal(res.status, 200);
+    assert.match(await res.text(), /https:\/\/splitwise\.example\.test\/mcp/);
+
+    const addr = server.address();
+    assert.ok(addr && typeof addr === "object");
+    const hosted = (host: string) => new Promise<number>((resolve, reject) => {
+      const request = httpRequest({ port: addr.port, host: "127.0.0.1", path: "/", headers: { Host: host, ...basic(uiPassword) } }, r => {
+        r.resume(); r.on("end", () => resolve(r.statusCode ?? 0));
+      });
+      request.on("error", reject); request.end();
+    });
+    assert.equal(await hosted("splitwise.example.test"), 200);
+    assert.equal(await hosted("evil.example.test"), 403);
+  } finally { await close(); }
+});
+
+test("a short UI password or a non-http public URL is rejected at startup", () => {
+  assert.throws(() => createHostedServer({ token: TOKEN, uiPassword: "short" }), /SPLITWISE_MCP_UI_PASSWORD/);
+  assert.throws(() => createHostedServer({ token: TOKEN, uiPassword: TOKEN }), /SPLITWISE_MCP_UI_PASSWORD/);
+  assert.throws(() => createHostedServer({ token: TOKEN, publicUrl: "ftp://x" }), /SPLITWISE_MCP_PUBLIC_URL/);
 });

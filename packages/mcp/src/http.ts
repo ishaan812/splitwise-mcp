@@ -81,6 +81,10 @@ export function loadOrCreateHttpToken(env = process.env): string {
 export type HostedServerOptions = {
   token: string;
   hostname?: string;
+  /** Externally visible base URL (e.g. behind a TLS reverse proxy); its host is accepted and it is used in the agent config. */
+  publicUrl?: string;
+  /** Opens the UI to remote browsers behind HTTP Basic auth with this password; without it the UI is same-machine only. */
+  uiPassword?: string;
   fetchImpl?: typeof fetch;
   env?: NodeJS.ProcessEnv;
 };
@@ -151,6 +155,15 @@ function hostAllowed(request: import("node:http").IncomingMessage, configuredHos
     || hostname === configuredHostname?.toLowerCase();
 }
 
+function checkUiPassword(password: string, authorization: string | undefined): boolean {
+  const match = /^Basic\s+(\S+)$/i.exec(authorization ?? "");
+  if (!match) return false;
+  const decoded = Buffer.from(match[1], "base64").toString();
+  const actual = Buffer.from(decoded.slice(decoded.indexOf(":") + 1));
+  const expected = Buffer.from(password);
+  return decoded.includes(":") && actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
 // State-changing POSTs must come from pages this server served: browsers send
 // Origin on form posts, so a cross-site form (CSRF) is rejected even though
 // its Host header names this server.
@@ -166,12 +179,25 @@ function sameSitePost(request: import("node:http").IncomingMessage): boolean {
 }
 
 /** Full hosted server: login UI + bearer-protected streamable HTTP MCP endpoint. */
-export function createHostedServer({ token, hostname, fetchImpl, env = process.env }: HostedServerOptions): Server {
+export function createHostedServer({
+  token, hostname, publicUrl, uiPassword, fetchImpl, env = process.env,
+}: HostedServerOptions): Server {
   // Post-login pages are shown once via a redirect, so refresh never re-posts the password form.
   const flash = new Map<string, string>();
   if (!/^[\x21-\x7e]{24,}$/.test(token)) {
     throw new SplitwiseError("AUTHENTICATION", "Set SPLITWISE_MCP_HTTP_TOKEN to a separate random token of at least 24 characters.");
   }
+  if (uiPassword !== undefined && (uiPassword.length < 16 || uiPassword === token)) {
+    throw new SplitwiseError("INVALID_INPUT", "SPLITWISE_MCP_UI_PASSWORD must be at least 16 characters and differ from the HTTP token.");
+  }
+  let base: URL | undefined;
+  if (publicUrl !== undefined) {
+    try { base = new URL(publicUrl); } catch { /* rejected below */ }
+    if (!base || !["http:", "https:"].includes(base.protocol)) {
+      throw new SplitwiseError("INVALID_INPUT", "SPLITWISE_MCP_PUBLIC_URL must be an http(s) URL.");
+    }
+  }
+  const publicHost = base?.hostname.toLowerCase();
   // Validated once so an invalid value fails fast at startup — the same
   // behavior as the CLI — instead of silently enabling writes.
   const readOnly = readOnlyFromEnv(env);
@@ -223,7 +249,18 @@ export function createHostedServer({ token, hostname, fetchImpl, env = process.e
       // Splitwise account could log in, read the shared bearer, see account
       // details, or disconnect the operator's account. Remote operators reach
       // it through an SSH tunnel (which presents as loopback).
-      if (!operatorAccess(request) || !hostAllowed(request, hostname)) {
+      // With a UI password the console may be reached remotely (e.g. through a
+      // reverse proxy), but only by whoever holds that password.
+      if (uiPassword !== undefined) {
+        if (!checkUiPassword(uiPassword, request.headers.authorization)) {
+          response.writeHead(401, { "WWW-Authenticate": 'Basic realm="splitwise-mcp", charset="UTF-8"' }).end();
+          return;
+        }
+      } else if (!operatorAccess(request)) {
+        response.writeHead(403).end();
+        return;
+      }
+      if (!hostAllowed(request, hostname) && hostOf(request.headers.host) !== publicHost) {
         response.writeHead(403).end();
         return;
       }
@@ -259,7 +296,7 @@ export function createHostedServer({ token, hostname, fetchImpl, env = process.e
         const id = randomBytes(16).toString("hex");
         flash.set(id, connectedPage({
           name, email: me.email ?? email,
-          mcpUrl: `http://${host}/mcp`,
+          mcpUrl: base ? new URL("mcp", base.href.endsWith("/") ? base.href : `${base.href}/`).href : `http://${host}/mcp`,
           bearerToken: token,
           oauthToken: pair.token, oauthSecret: pair.tokenSecret,
         }));
