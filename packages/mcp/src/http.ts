@@ -274,14 +274,21 @@ export function createHostedServer({
         const form = await readFormBody(request);
         const email = form.get("email")?.trim() ?? "";
         const password = form.get("password") ?? "";
-        if (!email || !password) {
-          html(response, loginPage("Email and password are required."), 400);
+        // A token pair from `splitwise login` elsewhere: for when Splitwise
+        // blocks password logins from this server's location.
+        const pastedToken = form.get("oauth_token")?.trim() ?? "";
+        const pastedSecret = form.get("oauth_secret")?.trim() ?? "";
+        const pasted = pastedToken !== "" || pastedSecret !== "";
+        if (pasted ? !pastedToken || !pastedSecret : !email || !password) {
+          html(response, loginPage(pasted ? "Token and secret are both required." : "Email and password are required."), 400);
           return;
         }
         let pair: OAuthTokenPair;
         let me;
         try {
-          pair = await loginWithPassword(email, password, fetchImpl);
+          pair = pasted
+            ? { token: pastedToken, tokenSecret: pastedSecret }
+            : await loginWithPassword(email, password, fetchImpl);
           me = await new SplitwiseClient({ oauth: pair, ...(fetchImpl ? { fetch: fetchImpl } : {}) }).currentUser();
         } catch (error) {
           const status = error instanceof SplitwiseError && typeof error.context.status === "number" ? ` (HTTP ${error.context.status})` : "";

@@ -66,6 +66,18 @@ export function loginPage(error?: string): string {
     </form>
     <div class="note">The password is used once to fetch an OAuth token from Splitwise and is never stored.
     The token is stored on this server only.</div>
+  </div>
+  <div class="card">
+    <form method="POST" action="/login">
+      <div class="note">Splitwise asking to confirm a new device or location on every try? Run
+      <code>node packages/cli/dist/main.js login</code> on a computer where you use Splitwise, then paste the
+      <code>token</code> and <code>tokenSecret</code> from <code>~/.config/splitwise-mcp/credentials.json</code> here.</div>
+      <label for="oauth_token">OAuth token</label>
+      <input type="text" id="oauth_token" name="oauth_token" required autocomplete="off" autocapitalize="off" spellcheck="false">
+      <label for="oauth_secret">OAuth token secret</label>
+      <input type="password" id="oauth_secret" name="oauth_secret" required autocomplete="off">
+      <button type="submit">Connect with token</button>
+    </form>
   </div>`);
 }
 

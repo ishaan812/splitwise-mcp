@@ -445,3 +445,20 @@ test("a short UI password or a non-http public URL is rejected at startup", () =
   assert.throws(() => createHostedServer({ token: TOKEN, publicUrl: "ftp://x" }), /SPLITWISE_MCP_PUBLIC_URL/);
   assert.throws(() => createHostedServer({ token: TOKEN, publicUrl: "https://x.test/splitwise" }), /SPLITWISE_MCP_PUBLIC_URL/);
 });
+
+test("a pasted token pair connects the account without a password login", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sw-hosted-"));
+  const env = freshEnv(dir);
+  const { base, close } = await startServer({ fetchImpl: mockFetch({ loginOk: false }) as typeof fetch, env });
+  try {
+    const partial = await fetch(`${base}/login`, { method: "POST", body: new URLSearchParams({ oauth_token: "pasted-tok" }) });
+    assert.equal(partial.status, 400);
+    const res = await fetch(`${base}/login`, {
+      method: "POST", body: new URLSearchParams({ oauth_token: " pasted-tok ", oauth_secret: "pasted-sec" }),
+    });
+    assert.equal(res.status, 200);
+    assert.match(await res.text(), /Connected<\/span> as Ada Lovelace/);
+    const saved = JSON.parse(readFileSync(env.SPLITWISE_CREDENTIALS_FILE as string, "utf8"));
+    assert.deepEqual(saved, { token: "pasted-tok", tokenSecret: "pasted-sec" });
+  } finally { await close(); }
+});
