@@ -66,7 +66,7 @@ export class SplitwiseClient {
     this.#now = options.now ?? Date.now;
   }
 
-  static fromEnv(env = process.env): SplitwiseClient {
+  static fromEnv(env = process.env, options: { fetch?: typeof fetch } = {}): SplitwiseClient {
     const setting = env.SPLITWISE_READ_ONLY?.trim().toLowerCase();
     if (setting !== undefined && !["1", "true", "0", "false"].includes(setting)) {
       throw new SplitwiseError("INVALID_INPUT", "SPLITWISE_READ_ONLY must be true, false, 1 or 0.");
@@ -75,8 +75,8 @@ export class SplitwiseClient {
     const oauth = env.SPLITWISE_OAUTH_TOKEN && env.SPLITWISE_OAUTH_SECRET
       ? { token: env.SPLITWISE_OAUTH_TOKEN, tokenSecret: env.SPLITWISE_OAUTH_SECRET }
       : loadCredentials(credentialsPath(env));
-    if (oauth) return new SplitwiseClient({ oauth, readOnly });
-    return new SplitwiseClient({ apiKey: env.SPLITWISE_API_KEY ?? "", readOnly });
+    if (oauth) return new SplitwiseClient({ oauth, readOnly, ...options });
+    return new SplitwiseClient({ apiKey: env.SPLITWISE_API_KEY ?? "", readOnly, ...options });
   }
 
   assertWritable(): void {
