@@ -89,6 +89,7 @@ export async function loginWithPassword(
   if (!response.ok || typeof body.oauth_token !== "string" || typeof body.oauth_secret !== "string") {
     const detail = [body.errors, body.error, body.message]
       .flatMap(v => (v && typeof v === "object" ? Object.values(v) : [v]))
+      .flat()
       .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
       .join("; ");
     // The inputs were validated non-empty above, so a 400/401/403 from this
@@ -125,4 +126,47 @@ export function saveCredentials(credentials: OAuthTokenPair, path = credentialsP
   writeFileSync(path, JSON.stringify(credentials, null, 2) + "\n", { mode: 0o600 });
   chmodSync(path, 0o600);
   return path;
+}
+
+/**
+ * Approves a Splitwise "confirm your login attempt" email link from this
+ * machine, so the next password login from this location is accepted.
+ * Splitwise approves the location that submits the confirmation form.
+ */
+export async function confirmLoginLink(link: string, fetchImpl: typeof fetch = fetch): Promise<void> {
+  let url: URL;
+  try {
+    url = new URL(link.trim());
+  } catch {
+    throw new SplitwiseError("INVALID_INPUT", "That is not a valid link.");
+  }
+  if (url.protocol !== "https:" || !/^(www|secure)\.splitwise\.com$/.test(url.hostname) || !url.pathname.startsWith("/m/")) {
+    throw new SplitwiseError("INVALID_INPUT", "Paste the https://www.splitwise.com/m/... link from Splitwise's confirmation email.");
+  }
+  // Drop app hints like ?platform=ios so the server confirms through the plain web page.
+  url.search = "";
+  url.hash = "";
+  const request = (init: RequestInit) =>
+    fetchImpl(url.href, { redirect: "manual", signal: AbortSignal.timeout(15_000), ...init }).catch(() => {
+      throw new SplitwiseError("NETWORK_ERROR", "Could not reach Splitwise.");
+    });
+  const page = await request({ headers: { "User-Agent": "Mozilla/5.0", Accept: "text/html" } });
+  const body = await page.text();
+  const token = /name="authenticity_token" value="([^"]+)"/.exec(body)?.[1];
+  if (!page.ok || !token) {
+    throw new SplitwiseError("INVALID_INPUT", "That link has expired or was already used. Log in again to get a new email.", { status: page.status });
+  }
+  const cookie = page.headers.getSetCookie().map(c => c.split(";")[0]).join("; ");
+  const result = await request({
+    method: "POST",
+    headers: {
+      "User-Agent": "Mozilla/5.0", Accept: "text/html", Cookie: cookie,
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    body: new URLSearchParams({ _method: "put", authenticity_token: token, commit: "Confirm login" }).toString(),
+  });
+  const text = await result.text();
+  if (!(result.status >= 300 && result.status < 400) && !(result.ok && /confirmation successful/i.test(text))) {
+    throw new SplitwiseError("INVALID_INPUT", "Splitwise did not accept the confirmation.", { status: result.status });
+  }
 }
