@@ -42,7 +42,7 @@ function multiFetch(input: unknown, init?: { body?: string; headers?: Record<str
   return Promise.resolve(Response.json({}, { status: 404 }));
 }
 
-async function startServer(options: { fetchImpl?: typeof fetch; env: NodeJS.ProcessEnv; hostname?: string; publicUrl?: string; uiPassword?: string }) {
+async function startServer(options: { fetchImpl?: typeof fetch; env: NodeJS.ProcessEnv; hostname?: string; publicUrl?: string; uiPassword?: string; uiUsername?: string }) {
   const server = createHostedServer({ token: TOKEN, ...options });
   await new Promise<void>(resolve => { server.listen(0, "127.0.0.1", resolve); });
   const addr = server.address();
@@ -487,5 +487,16 @@ test("confirmation links outside splitwise.com are refused without being fetched
     assert.match(await login.text(), /Could not confirm that link/);
     assert.equal(fetched, false);
     assert.equal(existsSync(join(dir, "accounts.json")), false);
+  } finally { await close(); }
+});
+
+test("a configured UI username must match along with the password", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sw-hosted-"));
+  const { base, close } = await startServer({ fetchImpl: mockFetch() as typeof fetch, env: freshEnv(dir), uiPassword: "hibye123", uiUsername: "ishaan", hostname: "0.0.0.0" });
+  const as = (user: string, pass: string) => ({ Authorization: "Basic " + Buffer.from(`${user}:${pass}`).toString("base64") });
+  try {
+    assert.equal((await fetch(`${base}/`, { headers: as("ishaan", "hibye123") })).status, 200);
+    assert.equal((await fetch(`${base}/`, { headers: as("someone", "hibye123") })).status, 401);
+    assert.equal((await fetch(`${base}/`, { headers: as("ishaan", "wrong-pass") })).status, 401);
   } finally { await close(); }
 });

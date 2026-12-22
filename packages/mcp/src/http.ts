@@ -90,6 +90,8 @@ export type HostedServerOptions = {
   publicUrl?: string;
   /** Opens the UI to remote browsers behind HTTP Basic auth with this password; without it the UI is same-machine only. */
   uiPassword?: string;
+  /** Required Basic-auth username for the remote UI; any username is accepted when unset. */
+  uiUsername?: string;
   fetchImpl?: typeof fetch;
   env?: NodeJS.ProcessEnv;
 };
@@ -160,13 +162,18 @@ function hostAllowed(request: import("node:http").IncomingMessage, configuredHos
     || hostname === configuredHostname?.toLowerCase();
 }
 
-function checkUiPassword(password: string, authorization: string | undefined): boolean {
+function checkUiPassword(password: string, authorization: string | undefined, username?: string): boolean {
   const match = /^Basic\s+(\S+)$/i.exec(authorization ?? "");
   if (!match) return false;
   const decoded = Buffer.from(match[1], "base64").toString();
-  const actual = Buffer.from(decoded.slice(decoded.indexOf(":") + 1));
-  const expected = Buffer.from(password);
-  return decoded.includes(":") && actual.length === expected.length && timingSafeEqual(actual, expected);
+  if (!decoded.includes(":")) return false;
+  const same = (a: string, b: string) => {
+    const x = Buffer.from(a), y = Buffer.from(b);
+    return x.length === y.length && timingSafeEqual(x, y);
+  };
+  const sep = decoded.indexOf(":");
+  const passwordOk = same(decoded.slice(sep + 1), password);
+  return (username === undefined || same(decoded.slice(0, sep), username)) && passwordOk;
 }
 
 // State-changing POSTs must come from pages this server served: browsers send
@@ -186,15 +193,15 @@ function sameSitePost(request: import("node:http").IncomingMessage, publicOrigin
 
 /** Full hosted server: login UI + bearer-protected streamable HTTP MCP endpoint. */
 export function createHostedServer({
-  token, hostname, publicUrl, uiPassword, fetchImpl, env = process.env,
+  token, hostname, publicUrl, uiPassword, uiUsername, fetchImpl, env = process.env,
 }: HostedServerOptions): Server {
   // Post-login pages are shown once via a redirect, so refresh never re-posts the password form.
   const flash = new Map<string, string>();
   if (!/^[\x21-\x7e]{24,}$/.test(token)) {
     throw new SplitwiseError("AUTHENTICATION", "Set SPLITWISE_MCP_HTTP_TOKEN to a separate random token of at least 24 characters.");
   }
-  if (uiPassword !== undefined && (uiPassword.length < 16 || uiPassword === token)) {
-    throw new SplitwiseError("INVALID_INPUT", "SPLITWISE_MCP_UI_PASSWORD must be at least 16 characters and differ from the HTTP token.");
+  if (uiPassword !== undefined && (uiPassword.length < 8 || uiPassword === token)) {
+    throw new SplitwiseError("INVALID_INPUT", "SPLITWISE_MCP_UI_PASSWORD must be at least 8 characters and differ from the HTTP token.");
   }
   let base: URL | undefined;
   if (publicUrl !== undefined) {
@@ -264,7 +271,7 @@ export function createHostedServer({
       // reverse proxy, by whoever holds that password — the people allowed to
       // connect their accounts to this server.
       if (uiPassword !== undefined) {
-        if (!checkUiPassword(uiPassword, request.headers.authorization)) {
+        if (!checkUiPassword(uiPassword, request.headers.authorization, uiUsername)) {
           response.writeHead(401, { "WWW-Authenticate": 'Basic realm="splitwise-mcp", charset="UTF-8"' }).end();
           return;
         }
