@@ -216,16 +216,22 @@ export function createHostedServer({
   // protection in the client spans separate MCP requests; a credential change
   // builds a fresh one. Bounded so many accounts cannot grow it without limit.
   const clients = new Map<string, SplitwiseClient>();
+  // Keyed by the credential itself, not by how it was reached, so the same
+  // Splitwise account shares one duplicate guard across bearers; least
+  // recently used is evicted, so a client in active use keeps its history.
   const clientFor = (auth: HostedAuth): SplitwiseClient => {
-    let client = clients.get(auth.key);
-    if (!client) {
+    const key = auth.kind === "oauth" ? `oauth:${auth.oauth.token}:${auth.oauth.tokenSecret}` : `key:${auth.apiKey}`;
+    let client = clients.get(key);
+    if (client) {
+      clients.delete(key);
+    } else {
       const options = { readOnly, ...(fetchImpl ? { fetch: fetchImpl } : {}) };
       client = auth.kind === "oauth"
         ? new SplitwiseClient({ oauth: auth.oauth, ...options })
         : new SplitwiseClient({ apiKey: auth.apiKey, ...options });
       if (clients.size >= 20) clients.delete(clients.keys().next().value as string);
-      clients.set(auth.key, client);
     }
+    clients.set(key, client);
     return client;
   };
   const listed = () => accounts.map(({ id, name, email }) => ({ id, name, email }));
