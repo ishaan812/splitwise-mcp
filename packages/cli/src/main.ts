@@ -69,7 +69,8 @@ async function main([name, raw = "{}", ...extra]: string[]) {
     console.log("Usage: splitwise login | <tool_name> '[JSON object]'\nSee README for tool names and arguments.");
     return;
   }
-  const tools = createToolset(clientFromEnv());
+  // Only setup_help runs without an account; other tools fail fast on missing credentials.
+  const tools = createToolset(name === "setup_help" ? clientFromEnv() : SplitwiseClient.fromEnv());
   if (extra.length || !Object.hasOwn(tools, name)) {
     throw new SplitwiseError("INVALID_INPUT", "Pass one tool name and at most one JSON object. See --help.");
   }
