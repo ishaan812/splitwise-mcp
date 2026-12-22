@@ -32,9 +32,24 @@ const page = (title: string, body: string) => `<!doctype html>
 <body><main><h1>splitwise-mcp</h1><div class="sub">${title}</div>${body}</main>
 <script>
 function copy(id, btn) {
-  navigator.clipboard.writeText(document.getElementById(id).textContent).then(() => {
-    btn.textContent = "copied"; setTimeout(() => { btn.textContent = "copy"; }, 1500);
-  });
+  const text = document.getElementById(id).textContent;
+  const done = () => { btn.textContent = "copied"; setTimeout(() => { btn.textContent = "copy"; }, 1500); };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
+  } else {
+    fallbackCopy(text, done);
+  }
+}
+function fallbackCopy(text, done) {
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.select();
+  document.execCommand("copy");
+  document.body.removeChild(area);
+  done();
 }
 </script></body></html>`;
 
@@ -85,10 +100,10 @@ export function connectedPage(info: ConnectInfo): string {
   <div class="card">
     <div><span class="ok">Connected</span> as ${esc(info.name)} (${esc(info.email)})</div>
     <h2>Option A — point agents at this server</h2>
-    <pre id="mcpcfg">${esc(mcpConfig(info))}<button class="copy" onclick="copy('mcpcfg', this)">copy</button></pre>
+    <pre><code id="mcpcfg">${esc(mcpConfig(info))}</code><button class="copy" onclick="copy('mcpcfg', this)">copy</button></pre>
     <div class="note">Streamable HTTP MCP endpoint, live now. Keep the bearer token secret — it is full access.</div>
     <h2>Option B — let agents run their own local server</h2>
-    <pre id="envvars">${esc(envVars(info))}<button class="copy" onclick="copy('envvars', this)">copy</button></pre>
+    <pre><code id="envvars">${esc(envVars(info))}</code><button class="copy" onclick="copy('envvars', this)">copy</button></pre>
     <div class="note">Same account as environment variables for a locally-run splitwise-mcp (stdio).</div>
     <div class="warn">These credentials are shown once, right after login. They are stored on the server in
     ~/.config/splitwise-mcp/ with owner-only permissions — read them there if you need them again.</div>
