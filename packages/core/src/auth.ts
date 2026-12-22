@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { SplitwiseError } from "./errors.js";
@@ -47,10 +47,13 @@ export function oauth1Authorization(
     .join(", ");
 }
 
+// Form encoding cannot represent null; an explicit null becomes an empty
+// string, which is how field values (e.g. expense notes) are cleared.
 export function formEncode(data: Record<string, unknown>): Record<string, string> {
   const params: Record<string, string> = {};
   for (const [key, value] of Object.entries(data)) {
-    if (value !== undefined && value !== null) params[key] = String(value);
+    if (value === null) params[key] = "";
+    else if (value !== undefined) params[key] = String(value);
   }
   return params;
 }
@@ -116,5 +119,6 @@ export function loadCredentials(path = credentialsPath()): OAuthTokenPair | unde
 export function saveCredentials(credentials: OAuthTokenPair, path = credentialsPath()): string {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   writeFileSync(path, JSON.stringify(credentials, null, 2) + "\n", { mode: 0o600 });
+  chmodSync(path, 0o600);
   return path;
 }
