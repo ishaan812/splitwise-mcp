@@ -68,7 +68,10 @@ function define<S extends z.ZodObject>(
         // MCP has already parsed the input, including defaults and transforms.
         try { result = await handler(input as z.output<S>); } catch (error) { result = toolFailure(error); }
         return {
-          content: [{ type: "text", text: result.summary }],
+          content: [
+            { type: "text", text: result.summary },
+            ...(result.ok ? [{ type: "text" as const, text: JSON.stringify(result.data) }] : []),
+          ],
           structuredContent: result,
           isError: !result.ok,
         };

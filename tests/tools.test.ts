@@ -159,9 +159,15 @@ test("MCP lists all capabilities and returns readable and structured results", a
     assert.deepEqual(result.structuredContent, {
       ok: true, summary: "Connected to Splitwise as Ada Lovelace.", data: { id: 11, name: "Ada Lovelace" },
     });
-    assert.deepEqual(result.content, [{ type: "text", text: "Connected to Splitwise as Ada Lovelace." }]);
+    assert.deepEqual(result.content[0], { type: "text", text: "Connected to Splitwise as Ada Lovelace." });
     const date = await client.callTool({ name: "list_expenses", arguments: { dated_after: "2025-01-01" } });
     assert.equal(date.isError, false);
+    const [summary, records] = date.content;
+    assert.deepEqual(summary, { type: "text", text: "Found 1 expenses." });
+    assert.ok(records?.type === "text");
+    assert.deepEqual(JSON.parse(records.text), {
+      expenses: [expense], next_offset: null,
+    });
   } finally {
     await client.close();
     await server.close();

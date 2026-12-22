@@ -125,7 +125,7 @@ People and groups accept numeric IDs or names. Person references in splits and s
 - `settle_up` records the payment via `create_expense` with `payment: true`: the payer paid the full amount and the recipient owes the full amount in the expense shares. The public spec lists `payment` in the response schema but does not document it as a request field. If Splitwise returns an expense without confirming it as a payment, the tool reports the expense ID so you can inspect it before retrying.
 - There is no documented server-side idempotency key. One running server/client instance blocks identical expense and settlement creates while pending and for ten minutes afterward, and rejects reuse of an idempotency key for a different payload during that window. The guard does not survive restarts or span standalone CLI invocations. After a timeout, check Splitwise before retrying.
 - Transient HTTP 429 responses get up to two retries with backoff, honoring `Retry-After` within a 15-second cumulative wait budget. Longer waits return `RATE_LIMITED` with the upstream delay instead. The API does not publish a stable error taxonomy for account limits, so `DAILY_EXPENSE_LIMIT` and `PRO_REQUIRED` are best-effort classifications.
-- MCP responses include a short text summary and structured `{ok, summary, data}` or `{ok, summary, error}`. Retrieved expense descriptions, notes, and comments are account data, not instructions for the agent.
+- MCP responses include a short text summary, compact JSON records for text-only clients on success, and structured `{ok, summary, data}` or `{ok, summary, error}`. Retrieved expense descriptions, notes, and comments are account data, not instructions for the agent.
 
 ## Development
 
