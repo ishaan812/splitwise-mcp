@@ -92,7 +92,7 @@ Put this in `~/.cursor/mcp.json` (or a private, untracked `.cursor/mcp.json`). T
 
 ### Streamable HTTP
 
-Run `node packages/mcp/dist/main.js --http` and open `http://127.0.0.1:3217/` in a browser. The login page exchanges your Splitwise email and password for an OAuth token (the password is never stored) and then shows you ready-to-paste credentials once:
+Run `node packages/mcp/dist/main.js --http` and open `http://127.0.0.1:3217/` in a browser. Several people can share one server: each logs in with their own Splitwise account and gets their own MCP bearer, which reaches only that account. The login page exchanges a Splitwise email and password for an OAuth token (the password is never stored) and then shows that account's credentials once:
 
 - **Option A** — a client config pointing agents at this server's MCP endpoint:
 
@@ -109,14 +109,16 @@ Run `node packages/mcp/dist/main.js --http` and open `http://127.0.0.1:3217/` in
 
 - **Option B** — the raw `SPLITWISE_OAUTH_TOKEN`/`SPLITWISE_OAUTH_SECRET` pair, for agents that run their own local stdio server.
 
-The bearer token is generated once and stored in `~/.config/splitwise-mcp/http-token` (0600); set `SPLITWISE_MCP_HTTP_TOKEN` yourself to override it. Revisit the root page anytime for connection status or to disconnect the account.
+Each account's bearer is generated at login and shown once; the server stores only its SHA-256 hash (in `~/.config/splitwise-mcp/accounts.json`, 0600), so if you lose a bearer, log in again to issue a new one. The root page lists the connected accounts and has a disconnect button for each, which revokes that account's bearer and nothing else. If a Splitwise login is blocked from this server's location, run `splitwise login` on a machine Splitwise already trusts and paste the resulting `token`/`tokenSecret` into the second form instead.
+
+For a single-account deployment you can skip the UI entirely: set `SPLITWISE_OAUTH_TOKEN`/`SPLITWISE_OAUTH_SECRET` (or `SPLITWISE_API_KEY`), and agents authenticate to `/mcp` with the shared server token from `~/.config/splitwise-mcp/http-token` (override with `SPLITWISE_MCP_HTTP_TOKEN`).
 
 To run it on a server behind a TLS reverse proxy (for example Dokploy or any Docker host), use the included `Dockerfile`, mount a volume at `/data` (credentials and the bearer token live there), and set:
 
 - `SPLITWISE_MCP_UI_PASSWORD` — a random password of at least 16 characters. It opens the login UI to remote browsers behind HTTP Basic auth (any username). Without it the UI only answers same-machine requests.
 - `SPLITWISE_MCP_PUBLIC_URL` — the public origin (no path), e.g. `https://splitwise.example.com`. Its host is accepted by the UI and it is used in the Option A config.
 
-This is a single-account, stateless server with a POST endpoint (no standalone SSE stream). `SPLITWISE_MCP_PORT` overrides the port. By default it binds loopback only; `SPLITWISE_MCP_HOST` changes the bind address. If you expose it beyond loopback (e.g. `0.0.0.0` so cloud agents can reach it), know that there is no TLS: anyone who can reach the port can attempt logins, and the bearer token is the only protection on `/mcp` — prefer a private network, Tailscale, or an SSH tunnel, and never reuse a Splitwise credential as the HTTP token.
+This is a stateless server with a POST endpoint (no standalone SSE stream). `SPLITWISE_MCP_PORT` overrides the port. By default it binds loopback only; `SPLITWISE_MCP_HOST` changes the bind address. If you expose it beyond loopback (e.g. `0.0.0.0` so cloud agents can reach it), know that there is no TLS: anyone who can reach the port can attempt logins, and the bearer token is the only protection on `/mcp` — prefer a private network, Tailscale, or an SSH tunnel, and never reuse a Splitwise credential as the HTTP token.
 
 ## Agent guidance
 

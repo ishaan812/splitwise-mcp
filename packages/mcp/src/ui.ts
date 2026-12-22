@@ -7,7 +7,7 @@ const style = `
   .sub { color: #9a9aa5; font-size: 14px; margin-bottom: 28px; }
   .card { background: #1a1d26; border: 1px solid #2c303e; border-radius: 12px; padding: 24px; margin-bottom: 16px; }
   label { display: block; font-size: 13px; color: #9a9aa5; margin: 14px 0 6px; }
-  input[type=email], input[type=password] { width: 100%; padding: 10px 12px; border-radius: 8px;
+  input[type=email], input[type=password], input[type=text] { width: 100%; padding: 10px 12px; border-radius: 8px;
          border: 1px solid #3a3f52; background: #12141b; color: #e8e8ec; font-size: 15px; }
   input:focus { outline: none; border-color: #5b8cff; }
   button { margin-top: 20px; width: 100%; padding: 11px; border: 0; border-radius: 8px; font-size: 15px;
@@ -23,6 +23,8 @@ const style = `
          font-size: 12px; background: #2c303e; }
   h2 { font-size: 15px; margin: 22px 0 8px; }
   .note { font-size: 12.5px; color: #9a9aa5; margin-top: 6px; }
+  .account { border-top: 1px solid #2c303e; padding-top: 12px; margin-top: 12px; }
+  .account button { margin-top: 8px; padding: 7px; }
   .warn { color: #ffcf5c; font-size: 12.5px; margin-top: 16px; }
 `;
 
@@ -53,7 +55,9 @@ function fallbackCopy(text, done) {
 }
 </script></body></html>`;
 
-export function loginPage(error?: string): string {
+export type AccountSummary = { id: string; name: string; email: string };
+
+export function homePage(accounts: AccountSummary[], error?: string): string {
   return page("Connect a Splitwise account", `
   <div class="card">
     <form method="POST" action="/login">
@@ -64,8 +68,8 @@ export function loginPage(error?: string): string {
       <button type="submit">Log in</button>
       ${error ? `<div class="error">${esc(error)}</div>` : ""}
     </form>
-    <div class="note">The password is used once to fetch an OAuth token from Splitwise and is never stored.
-    The token is stored on this server only.</div>
+    <div class="note">Each person connects their own account and gets their own MCP token, which reaches only
+    that account. The password is used once to fetch an OAuth token from Splitwise and is never stored.</div>
   </div>
   <div class="card">
     <form method="POST" action="/login">
@@ -78,7 +82,16 @@ export function loginPage(error?: string): string {
       <input type="password" id="oauth_secret" name="oauth_secret" required autocomplete="off">
       <button type="submit">Connect with token</button>
     </form>
-  </div>`);
+  </div>
+  ${accounts.length ? `<div class="card">
+    <h2 style="margin-top:0">Connected accounts</h2>
+    ${accounts.map(a => `<form method="POST" action="/logout" class="account">
+      <input type="hidden" name="id" value="${esc(a.id)}">
+      <div><span class="ok">Connected</span> as ${esc(a.name)} (${esc(a.email)})</div>
+      <button type="submit" class="danger">Disconnect</button>
+    </form>`).join("")}
+    <div class="note">Disconnecting revokes that account's MCP token on this server. Logging in again issues a new one.</div>
+  </div>` : ""}`);
 }
 
 export type ConnectInfo = {
@@ -119,22 +132,8 @@ export function connectedPage(info: ConnectInfo): string {
     <h2>Option B — let agents run their own local server</h2>
     <pre><code id="envvars">${esc(envVars(info))}</code><button class="copy" onclick="copy('envvars', this)">copy</button></pre>
     <div class="note">Same account as environment variables for a locally-run splitwise-mcp (stdio).</div>
-    <div class="warn">These credentials are shown once, right after login. They are stored on the server in
-    ~/.config/splitwise-mcp/ with owner-only permissions — read them there if you need them again.</div>
+    <div class="warn">These credentials are shown once. The server keeps only a hash of the MCP token, so if you
+    lose it, log in again to get a new one (the old one stops working).</div>
   </div>
-  <div class="card">
-    <form method="POST" action="/logout"><button type="submit" class="danger">Disconnect account</button></form>
-  </div>`);
-}
-
-export function statusPage(info: { name: string; email: string }): string {
-  return page("Server status", `
-  <div class="card">
-    <div><span class="ok">Connected</span> as ${esc(info.name)} (${esc(info.email)})</div>
-    <div class="note">The MCP endpoint is live. Credentials are not shown here — read them from
-    ~/.config/splitwise-mcp/ on the server, or disconnect and log in again to see them once more.</div>
-  </div>
-  <div class="card">
-    <form method="POST" action="/logout"><button type="submit" class="danger">Disconnect account</button></form>
-  </div>`);
+  <div class="card"><a href="/" style="color:#5b8cff">Back</a></div>`);
 }

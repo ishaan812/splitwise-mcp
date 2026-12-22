@@ -1,15 +1,16 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer as createHttpServer, type Server } from "node:http";
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
-  SplitwiseClient, SplitwiseError, credentialsPath, loadCredentials, loginWithPassword, saveCredentials,
+  SplitwiseClient, SplitwiseError, credentialsPath, loadCredentials, loginWithPassword,
   type OAuthTokenPair,
 } from "@splitwise-mcp/core";
+import { type Account, accountsPath, findByBearer, hashBearer, loadAccounts, newBearer, saveAccounts } from "./accounts.js";
 import { createServer, createToolset } from "./tools.js";
-import { connectedPage, loginPage, statusPage } from "./ui.js";
+import { connectedPage, homePage } from "./ui.js";
 
 type Tools = ReturnType<typeof createToolset>;
 
@@ -26,6 +27,10 @@ async function handleMcp(
     response.writeHead(401, { "WWW-Authenticate": "Bearer" }).end();
     return;
   }
+  await runMcp(tools, request, response);
+}
+
+async function runMcp(tools: Tools, request: import("node:http").IncomingMessage, response: import("node:http").ServerResponse) {
   if (request.method !== "POST") {
     response.writeHead(405, { Allow: "POST" }).end();
     return;
@@ -202,56 +207,57 @@ export function createHostedServer({
   // Validated once so an invalid value fails fast at startup — the same
   // behavior as the CLI — instead of silently enabling writes.
   const readOnly = readOnlyFromEnv(env);
-  // Disconnect disables auth entirely until the next UI login, even when
-  // environment variables would otherwise keep an account connected.
-  let loggedOut = false;
-  // A UI login during this process wins over every other source: it is the
-  // most recent operator action on this server. Cleared on disconnect; the
-  // file it writes still bootstraps the account across restarts.
-  let uiAuth: HostedAuth | undefined;
+  // Every person who logs in through the UI gets their own account record
+  // and MCP bearer; a bearer only ever reaches its own account.
+  const storePath = accountsPath(env);
+  let accounts: Account[] = loadAccounts(storePath);
+  const persist = (next: Account[]) => { accounts = next; saveAccounts(storePath, accounts); };
   // Clients are cached by credential identity so the process-local duplicate
   // protection in the client spans separate MCP requests; a credential change
-  // (login, logout, manual file edit — token or secret) builds a fresh one.
-  let cachedKey: string | undefined;
-  let cachedClient: SplitwiseClient | undefined;
-  const currentClient = (): SplitwiseClient | undefined => {
-    if (loggedOut) return undefined;
-    const auth = uiAuth ?? resolveHostedAuth(env);
-    if (!auth) {
-      cachedKey = undefined;
-      cachedClient = undefined;
-      return undefined;
-    }
-    if (auth.key !== cachedKey) {
+  // builds a fresh one. Bounded so many accounts cannot grow it without limit.
+  const clients = new Map<string, SplitwiseClient>();
+  const clientFor = (auth: HostedAuth): SplitwiseClient => {
+    let client = clients.get(auth.key);
+    if (!client) {
       const options = { readOnly, ...(fetchImpl ? { fetch: fetchImpl } : {}) };
-      cachedClient = auth.kind === "oauth"
+      client = auth.kind === "oauth"
         ? new SplitwiseClient({ oauth: auth.oauth, ...options })
         : new SplitwiseClient({ apiKey: auth.apiKey, ...options });
-      cachedKey = auth.key;
+      if (clients.size >= 20) clients.delete(clients.keys().next().value as string);
+      clients.set(auth.key, client);
     }
-    return cachedClient;
+    return client;
   };
+  const listed = () => accounts.map(({ id, name, email }) => ({ id, name, email }));
   return createHttpServer(async (request, response) => {
     try {
       const url = new URL(request.url ?? "/", "http://localhost");
       if (url.pathname === "/mcp") {
-        const client = currentClient();
-        if (!client) {
+        // The shared server token still serves an account configured by
+        // environment or credentials file, for single-account deployments.
+        const fallback = resolveHostedAuth(env);
+        if (accounts.length === 0 && !fallback) {
           response.writeHead(503, { "Content-Type": "application/json" })
             .end(JSON.stringify({ error: "No Splitwise account connected. Open the server's root page to log in." }));
           return;
         }
-        await handleMcp(createToolset(client), token, request, response);
+        const bearer = /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
+        const account = bearer ? findByBearer(accounts, bearer) : undefined;
+        const auth: HostedAuth | undefined = account
+          ? { kind: "oauth", oauth: account.oauth, key: `acct:${account.id}:${account.oauth.token}:${account.oauth.tokenSecret}` }
+          : fallback && checkBearer(token, request.headers.authorization) ? fallback : undefined;
+        if (!auth) {
+          response.writeHead(401, { "WWW-Authenticate": "Bearer" }).end();
+          return;
+        }
+        await runMcp(createToolset(clientFor(auth)), request, response);
         return;
       }
 
-      // The UI is the operator's console: same-machine only, even when the
-      // server is exposed for remote agents — otherwise any visitor with a
-      // Splitwise account could log in, read the shared bearer, see account
-      // details, or disconnect the operator's account. Remote operators reach
-      // it through an SSH tunnel (which presents as loopback).
-      // With a UI password the console may be reached remotely (e.g. through a
-      // reverse proxy), but only by whoever holds that password.
+      // Without a UI password the UI is same-machine only (SSH tunnels present
+      // as loopback). With one, it may be reached remotely, e.g. through a
+      // reverse proxy, by whoever holds that password — the people allowed to
+      // connect their accounts to this server.
       if (uiPassword !== undefined) {
         if (!checkUiPassword(uiPassword, request.headers.authorization)) {
           response.writeHead(401, { "WWW-Authenticate": 'Basic realm="splitwise-mcp", charset="UTF-8"' }).end();
@@ -280,7 +286,7 @@ export function createHostedServer({
         const pastedSecret = form.get("oauth_secret")?.trim() ?? "";
         const pasted = pastedToken !== "" || pastedSecret !== "";
         if (pasted ? !pastedToken || !pastedSecret : !email || !password) {
-          html(response, loginPage(pasted ? "Token and secret are both required." : "Email and password are required."), 400);
+          html(response, homePage(listed(), pasted ? "Token and secret are both required." : "Email and password are required."), 400);
           return;
         }
         let pair: OAuthTokenPair;
@@ -294,19 +300,26 @@ export function createHostedServer({
           const status = error instanceof SplitwiseError && typeof error.context.status === "number" ? ` (HTTP ${error.context.status})` : "";
           const message = error instanceof SplitwiseError && error.code === "AUTHENTICATION"
             ? `Splitwise rejected those credentials${status}${error.message.startsWith("Splitwise login failed") ? "." : `: ${error.message}`}` : `Could not reach Splitwise${status} — try again.`;
-          html(response, loginPage(message), 401);
+          html(response, homePage(listed(), message), 401);
           return;
         }
-        saveCredentials(pair, credentialsPath(env));
-        loggedOut = false;
-        uiAuth = { kind: "oauth", oauth: pair, key: `ui:${pair.token}:${pair.tokenSecret}` };
         const name = [me.first_name, me.last_name].filter(Boolean).join(" ") || "Splitwise user";
+        const accountEmail = me.email ?? email;
+        const bearer = newBearer();
+        // Logging in again replaces that person's record, revoking their old bearer.
+        persist([
+          ...accounts.filter(a => a.oauth.token !== pair.token && !(accountEmail && a.email.toLowerCase() === accountEmail.toLowerCase())),
+          {
+            id: randomBytes(8).toString("hex"), bearerHash: hashBearer(bearer), oauth: pair,
+            name, email: accountEmail, createdAt: new Date().toISOString(),
+          },
+        ]);
         const host = request.headers.host ?? "127.0.0.1";
         const id = randomBytes(16).toString("hex");
         flash.set(id, connectedPage({
-          name, email: me.email ?? email,
+          name, email: accountEmail,
           mcpUrl: base ? `${base.origin}/mcp` : `http://${host}/mcp`,
-          bearerToken: token,
+          bearerToken: bearer,
           oauthToken: pair.token, oauthSecret: pair.tokenSecret,
         }));
         response.writeHead(303, { Location: `/connected/${id}` }).end();
@@ -314,10 +327,10 @@ export function createHostedServer({
       }
 
       if (url.pathname === "/logout" && request.method === "POST") {
-        rmSync(credentialsPath(env), { force: true });
-        loggedOut = true;
-        uiAuth = undefined;
-        html(response, loginPage());
+        const form = await readFormBody(request);
+        const id = form.get("id") ?? "";
+        if (accounts.some(a => a.id === id)) persist(accounts.filter(a => a.id !== id));
+        response.writeHead(303, { Location: "/" }).end();
         return;
       }
 
@@ -331,18 +344,7 @@ export function createHostedServer({
       }
 
       if (url.pathname === "/" && request.method === "GET") {
-        const client = currentClient();
-        if (!client) {
-          html(response, loginPage());
-          return;
-        }
-        try {
-          const me = await client.currentUser();
-          const name = [me.first_name, me.last_name].filter(Boolean).join(" ") || "Splitwise user";
-          html(response, statusPage({ name, email: me.email ?? "" }));
-        } catch {
-          html(response, loginPage("The stored token was rejected — log in again."));
-        }
+        html(response, homePage(listed()));
         return;
       }
 
