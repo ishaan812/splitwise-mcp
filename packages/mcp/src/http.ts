@@ -22,11 +22,11 @@ function checkBearer(token: string, authorization: string | undefined): boolean 
 
 // Agents' secret stores often keep the pasted value verbatim, so tolerate a
 // missing or doubled "Bearer" scheme, quotes and surrounding whitespace.
-function bearerFrom(authorization: string | undefined): string | undefined {
+export function bearerFrom(authorization: string | undefined): string | undefined {
   let value = (authorization ?? "").trim();
   for (let previous = ""; previous !== value;) {
     previous = value;
-    value = value.replace(/^["']|["']$/g, "").replace(/^Bearer\s*/i, "").trim();
+    value = value.replace(/^["']|["']$/g, "").replace(/^Bearer\s+/i, "").trim();
   }
   return /^\S+$/.test(value) ? value : undefined;
 }

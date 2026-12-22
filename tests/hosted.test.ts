@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { createHostedServer, loadOrCreateHttpToken } from "../packages/mcp/src/http.js";
+import { bearerFrom, createHostedServer, loadOrCreateHttpToken } from "../packages/mcp/src/http.js";
 import { me } from "./fixtures.js";
 
 const TOKEN = "fixture-http-token-for-tests-only";
@@ -521,4 +521,11 @@ test("the MCP bearer is accepted without the scheme, doubled, or quoted, and the
     assert.equal(await status(`Bearer ${bearer}x`), 401);
     assert.equal(await status(`Bearer ${bearer} extra`), 401);
   } finally { await close(); }
+});
+
+test("a token that itself starts with \"Bearer\" survives header parsing", async () => {
+  assert.equal(bearerFrom("Bearer BearerAbc123"), "BearerAbc123");
+  assert.equal(bearerFrom("Bearer Bearer BearerAbc123"), "BearerAbc123");
+  assert.equal(bearerFrom('Bearer "BearerAbc123"'), "BearerAbc123");
+  assert.equal(bearerFrom("BearerAbc123"), "BearerAbc123");
 });
