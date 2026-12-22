@@ -20,6 +20,17 @@ function checkBearer(token: string, authorization: string | undefined): boolean 
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
+// Agents' secret stores often keep the pasted value verbatim, so tolerate a
+// missing or doubled "Bearer" scheme, quotes and surrounding whitespace.
+function bearerFrom(authorization: string | undefined): string | undefined {
+  let value = (authorization ?? "").trim();
+  for (let previous = ""; previous !== value;) {
+    previous = value;
+    value = value.replace(/^["']|["']$/g, "").replace(/^Bearer\s*/i, "").trim();
+  }
+  return /^\S+$/.test(value) ? value : undefined;
+}
+
 async function handleMcp(
   tools: Tools, token: string, request: import("node:http").IncomingMessage, response: import("node:http").ServerResponse,
 ) {
@@ -256,7 +267,7 @@ export function createHostedServer({
             .end(JSON.stringify({ error: "No Splitwise account connected. Open the server's root page to log in." }));
           return;
         }
-        const bearer = /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
+        const bearer = bearerFrom(request.headers.authorization);
         const account = bearer ? findByBearer(accounts, bearer) : undefined;
         const auth: HostedAuth | undefined = account
           ? { kind: "oauth", oauth: account.oauth, key: `acct:${account.id}:${account.oauth.token}:${account.oauth.tokenSecret}` }

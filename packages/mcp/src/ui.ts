@@ -123,11 +123,26 @@ function envVars(info: ConnectInfo): string {
   return `SPLITWISE_OAUTH_TOKEN=${info.oauthToken}\nSPLITWISE_OAUTH_SECRET=${info.oauthSecret}`;
 }
 
+function agentMessage(info: ConnectInfo): string {
+  return `Connect my Splitwise as a remote MCP server (Streamable HTTP).
+URL: ${info.mcpUrl}
+Token: ${info.bearerToken}
+Send it as the header "Authorization: Bearer <token>". If you store the token in a secret or credentials field, store only the token above, without "Bearer" or quotes.
+Then call the whoami tool to confirm it shows my account, and give me a short summary of my balances and groups. For any change to expenses, show me the preview first and only write after I approve.`;
+}
+
 export function connectedPage(info: ConnectInfo): string {
   return page("Account connected", `
   <div class="card">
     <div><span class="ok">Connected</span> as ${esc(info.name)} (${esc(info.email)})</div>
-    <h2>Option A — point agents at this server</h2>
+    <h2>Easiest — paste this message to Muse or any agent</h2>
+    <pre><code id="agentmsg">${esc(agentMessage(info))}</code><button class="copy" onclick="copy('agentmsg', this)">copy</button></pre>
+    <h2>Or fill the fields yourself</h2>
+    <label>Server URL</label>
+    <pre><code id="mcpurl">${esc(info.mcpUrl)}</code><button class="copy" onclick="copy('mcpurl', this)">copy</button></pre>
+    <label>Token (if a box asks for a token or API key, paste exactly this)</label>
+    <pre><code id="bearer">${esc(info.bearerToken)}</code><button class="copy" onclick="copy('bearer', this)">copy</button></pre>
+    <h2>Option A — MCP config JSON</h2>
     <pre><code id="mcpcfg">${esc(mcpConfig(info))}</code><button class="copy" onclick="copy('mcpcfg', this)">copy</button></pre>
     <div class="note">Streamable HTTP MCP endpoint, live now. Keep the bearer token secret — it is full access.
     The URL above uses the address you opened in your browser — if your agents run on other machines or in the

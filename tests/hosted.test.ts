@@ -501,3 +501,24 @@ test("a configured UI username must match along with the password", async () => 
     assert.equal((await fetch(`${base}/`, { headers: as("ishaan", "wrong-pass") })).status, 401);
   } finally { await close(); }
 });
+
+test("the MCP bearer is accepted without the scheme, doubled, or quoted, and the page gives a paste-ready agent message", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sw-hosted-"));
+  const { base, close } = await startServer({ fetchImpl: multiFetch as typeof fetch, env: freshEnv(dir) });
+  try {
+    const res = await fetch(`${base}/login`, { method: "POST", body: new URLSearchParams({ email: "ada@example.test", password: "pw" }) });
+    const page = await res.text();
+    const bearer = /Bearer ([A-Za-z0-9_-]{24,})/.exec(page)?.[1] ?? "";
+    assert.match(page, /Token: [A-Za-z0-9_-]{24,}/);
+    assert.match(page, /without &quot;Bearer&quot; or quotes|without "Bearer" or quotes/);
+    const status = async (authorization: string) => (await fetch(`${base}/mcp`, {
+      method: "POST", headers: { Authorization: authorization, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "t", version: "0" } } }),
+    })).status;
+    for (const header of [`Bearer ${bearer}`, bearer, `Bearer Bearer ${bearer}`, `Bearer "${bearer}"`, ` "Bearer ${bearer}" `]) {
+      assert.equal(await status(header), 200, header.replace(bearer, "<token>"));
+    }
+    assert.equal(await status(`Bearer ${bearer}x`), 401);
+    assert.equal(await status(`Bearer ${bearer} extra`), 401);
+  } finally { await close(); }
+});
