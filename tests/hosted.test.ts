@@ -19,7 +19,7 @@ function mockFetch(behavior: { loginOk?: boolean } = {}) {
     if (path === "get_direct_access_token") {
       return loginOk
         ? Response.json({ oauth_token: "tok123", oauth_secret: "sec123" })
-        : Response.json({ errors: { base: ["Invalid login"] } }, { status: 401 });
+        : Response.json({ errors: { base: ["Invalid login <b>x</b>"] } }, { status: 401 });
     }
     if (path === "get_current_user") return Response.json({ user: me });
     return Response.json({}, { status: 404 });
@@ -106,7 +106,7 @@ test("bad splitwise credentials show an error and write nothing", async () => {
       method: "POST", body: new URLSearchParams({ email: "ada@example.test", password: "wrong" }),
     });
     assert.equal(res.status, 401);
-    assert.match(await res.text(), /rejected those credentials \(HTTP 401\): Invalid login/);
+    assert.match(await res.text(), /rejected those credentials \(HTTP 401\): Invalid login &lt;b&gt;x&lt;\/b&gt;/);
     assert.ok(!existsSync(env.SPLITWISE_CREDENTIALS_FILE as string));
   } finally { await close(); }
 });

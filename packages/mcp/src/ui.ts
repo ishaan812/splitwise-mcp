@@ -62,7 +62,7 @@ export function loginPage(error?: string): string {
       <label for="password">Splitwise password</label>
       <input type="password" id="password" name="password" required autocomplete="current-password">
       <button type="submit">Log in</button>
-      ${error ? `<div class="error">${error}</div>` : ""}
+      ${error ? `<div class="error">${esc(error)}</div>` : ""}
     </form>
     <div class="note">The password is used once to fetch an OAuth token from Splitwise and is never stored.
     The token is stored on this server only.</div>
