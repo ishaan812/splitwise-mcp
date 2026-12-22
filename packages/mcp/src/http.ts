@@ -284,8 +284,9 @@ export function createHostedServer({
           pair = await loginWithPassword(email, password, fetchImpl);
           me = await new SplitwiseClient({ oauth: pair, ...(fetchImpl ? { fetch: fetchImpl } : {}) }).currentUser();
         } catch (error) {
+          const status = error instanceof SplitwiseError && typeof error.context.status === "number" ? ` (HTTP ${error.context.status})` : "";
           const message = error instanceof SplitwiseError && error.code === "AUTHENTICATION"
-            ? "Splitwise rejected those credentials." : "Could not reach Splitwise — try again.";
+            ? `Splitwise rejected those credentials${status}.` : `Could not reach Splitwise${status} — try again.`;
           html(response, loginPage(message), 401);
           return;
         }
