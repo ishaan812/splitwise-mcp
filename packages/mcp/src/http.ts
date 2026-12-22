@@ -200,6 +200,9 @@ export function createHostedServer({
   if (!/^[\x21-\x7e]{24,}$/.test(token)) {
     throw new SplitwiseError("AUTHENTICATION", "Set SPLITWISE_MCP_HTTP_TOKEN to a separate random token of at least 24 characters.");
   }
+  if (uiUsername?.includes(":")) {
+    throw new SplitwiseError("INVALID_INPUT", "SPLITWISE_MCP_UI_USERNAME cannot contain ':' (HTTP Basic auth splits on it).");
+  }
   if (uiPassword !== undefined && (uiPassword.length < 8 || uiPassword === token)) {
     throw new SplitwiseError("INVALID_INPUT", "SPLITWISE_MCP_UI_PASSWORD must be at least 8 characters and differ from the HTTP token.");
   }
