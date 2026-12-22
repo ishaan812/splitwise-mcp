@@ -5,7 +5,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { SplitwiseClient } from "@splitwise-mcp/core";
 import type { Expense } from "@splitwise-mcp/core";
-import { createServer, createToolset } from "@splitwise-mcp/server";
+import { clientFromEnv, createServer, createToolset } from "@splitwise-mcp/server";
 import { createHttpMcpServer } from "../packages/mcp/src/http.js";
 import { expense, friend, group, me } from "./fixtures.js";
 
@@ -249,4 +249,10 @@ test("setup_help returns setup steps when Splitwise rejects the credentials", as
   assert.ok(data?.setup.browser.some(step => step.includes("--http")));
   const whoami = await tools.whoami.invoke({});
   assert.equal(!whoami.ok && whoami.error.code, "AUTHENTICATION");
+});
+
+test("clientFromEnv loads tools without any credentials so setup_help still works", async () => {
+  const tools = createToolset(clientFromEnv({ SPLITWISE_CREDENTIALS_FILE: "/nonexistent/credentials.json" }));
+  const result = await tools.setup_help.invoke({});
+  assert.equal(result.ok && (result.data as { connected: boolean }).connected, false);
 });

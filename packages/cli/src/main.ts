@@ -2,7 +2,7 @@
 import {
   loginWithPassword, saveCredentials, SplitwiseClient, SplitwiseError,
 } from "@splitwise-mcp/core";
-import { createToolset, toolFailure } from "@splitwise-mcp/server";
+import { clientFromEnv, createToolset, toolFailure } from "@splitwise-mcp/server";
 
 // Reads both login fields char by char, switching to the password the moment the
 // email's newline arrives — even inside a single pasted chunk — so password
@@ -69,7 +69,7 @@ async function main([name, raw = "{}", ...extra]: string[]) {
     console.log("Usage: splitwise login | <tool_name> '[JSON object]'\nSee README for tool names and arguments.");
     return;
   }
-  const tools = createToolset(SplitwiseClient.fromEnv());
+  const tools = createToolset(clientFromEnv());
   if (extra.length || !Object.hasOwn(tools, name)) {
     throw new SplitwiseError("INVALID_INPUT", "Pass one tool name and at most one JSON object. See --help.");
   }

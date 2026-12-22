@@ -1,22 +1,8 @@
 #!/usr/bin/env node
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { SplitwiseClient, SplitwiseError } from "@splitwise-mcp/core";
+import { SplitwiseError } from "@splitwise-mcp/core";
 import { createHostedServer, loadOrCreateHttpToken } from "./http.js";
-import { createServer, createToolset, toolFailure } from "./tools.js";
-
-// Without an account the server still starts, so an agent can call setup_help
-// and walk the user through connecting; every Splitwise call reports AUTHENTICATION.
-function stdioClient(): SplitwiseClient {
-  try {
-    return SplitwiseClient.fromEnv();
-  } catch (error) {
-    if (!(error instanceof SplitwiseError) || error.code !== "AUTHENTICATION") throw error;
-    return new SplitwiseClient({
-      apiKey: "not-connected",
-      fetch: async () => Response.json({ error: "No Splitwise account is connected. Call setup_help for steps." }, { status: 401 }),
-    });
-  }
-}
+import { clientFromEnv, createServer, createToolset, toolFailure } from "./tools.js";
 
 async function main(args: string[]) {
   if (args.length === 1 && args[0] === "--help") {
@@ -27,7 +13,7 @@ async function main(args: string[]) {
     throw new SplitwiseError("INVALID_INPUT", "Usage: splitwise-mcp [--stdio | --http]");
   }
   if (args[0] !== "--http") {
-    await createServer(createToolset(stdioClient())).connect(new StdioServerTransport());
+    await createServer(createToolset(clientFromEnv())).connect(new StdioServerTransport());
     return;
   }
   const port = Number(process.env.SPLITWISE_MCP_PORT ?? "3217");
