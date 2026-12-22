@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "declarationMap": false,
+    "paths": {
+      "@splitwise-mcp/core": ["./packages/core/src/index.ts"],
+      "@splitwise-mcp/server": ["./packages/mcp/src/tools.ts"]
+    }
+  },
+  "include": ["packages/*/src", "tests"]
+}

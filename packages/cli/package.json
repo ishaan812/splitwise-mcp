@@ -1,0 +1,12 @@
+{
+  "name": "@splitwise-mcp/cli",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": { "splitwise": "./dist/main.js" },
+  "files": ["dist"],
+  "license": "MIT",
+  "dependencies": {
+    "@splitwise-mcp/core": "0.1.0",
+    "@splitwise-mcp/server": "0.1.0"
+  }
+}
