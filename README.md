@@ -33,7 +33,7 @@ Splitwise's [help center](https://kb.splitwise.com/pro/what-is-splitwise-pro) sa
 
    The resulting OAuth token is saved to `~/.config/splitwise-mcp/credentials.json` (mode `0600`; override with `SPLITWISE_CREDENTIALS_FILE`). It is permanent until you revoke it at [secure.splitwise.com/account](https://secure.splitwise.com/account) under "Your apps". For headless use, set `SPLITWISE_OAUTH_TOKEN` and `SPLITWISE_OAUTH_SECRET` instead.
 
-3. Set `SPLITWISE_READ_ONLY=true` when an agent does not need write access. Read-only mode allows previews but blocks all write requests. Agents with write access should use `dry_run: true` and get human approval before executing a write.
+3. Set `SPLITWISE_READ_ONLY=true` when an agent does not need write access. Read-only mode allows previews but blocks all write requests. Write tools preview by default and only write when the caller passes `dry_run: false`; agents should get human approval before doing so.
 
 If you do have Pro and a personal API key, `SPLITWISE_API_KEY` still works as a fallback.
 
