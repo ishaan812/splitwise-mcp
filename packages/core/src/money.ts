@@ -38,12 +38,15 @@ function allocate(cost: bigint, weights: bigint[], total: bigint, people: Split[
   return amounts;
 }
 
-export function splitExpense(cost: string, method: SplitMethod, people: Split[]): ExpenseShare[] {
+export function splitExpense(
+  cost: string, method: SplitMethod, people: Split[], payerOnly: { user_id: number; paid: string }[] = [],
+): ExpenseShare[] {
   const cents = minorUnits(cost);
-  if (cents <= 0n || people.length === 0 || new Set(people.map(p => p.user_id)).size !== people.length) {
+  const all = [...people, ...payerOnly];
+  if (cents <= 0n || people.length === 0 || new Set(all.map(p => p.user_id)).size !== all.length) {
     throw new SplitwiseError("INVALID_INPUT", "Use a positive cost and a non-empty list of distinct participants.");
   }
-  const paid = people.map(p => minorUnits(p.paid ?? "0"));
+  const paid = all.map(p => minorUnits(p.paid ?? "0"));
   if (sum(paid) !== cents) throw new SplitwiseError("INVALID_INPUT", "Paid amounts must sum exactly to the cost.");
   let owed: bigint[];
   if (method === "exact") {
@@ -60,7 +63,7 @@ export function splitExpense(cost: string, method: SplitMethod, people: Split[])
     }
     owed = allocate(cents, weights, total, people);
   }
-  return people.map((p, i) => ({ user_id: p.user_id, paid_share: decimal(paid[i]), owed_share: decimal(owed[i]) }));
+  return all.map((p, i) => ({ user_id: p.user_id, paid_share: decimal(paid[i]), owed_share: decimal(owed[i] ?? 0n) }));
 }
 
 export function shareFields(shares: ExpenseShare[]): ShareFields {

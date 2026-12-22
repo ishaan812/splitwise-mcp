@@ -107,7 +107,6 @@ export function createToolset(client: SplitwiseClient) {
       group_id > 0 ? client.getGroup(group_id).then(group => group.members) : client.listFriends(),
     ]);
     const people = group_id > 0 ? members : [me, ...members];
-    const priorPaid = new Map(previous?.users.map(user => [user.user_id, user.paid_share]));
     if (!split.participants && (!group_id || split.method !== "equal")) {
       throw new SplitwiseError("INVALID_INPUT", "List participants unless splitting equally across a group.");
     }
@@ -115,10 +114,16 @@ export function createToolset(client: SplitwiseClient) {
       ? split.participants.map(({ person, ...rest }) => ({ user_id: resolveParticipant(person, people, me).id, ...rest }))
       : people.map(person => ({ user_id: person.id, paid: undefined }));
     const explicit = selected.some(person => person.paid !== undefined);
+    if (explicit) return splitExpense(cost, split.method, selected);
+    const defaultPaid = new Map(previous ? previous.users.map(user => [user.user_id, user.paid_share]) : [[me.id, cost]]);
+    const selectedIds = new Set(selected.map(person => person.user_id));
+    const payerOnly = [...defaultPaid]
+      .filter(([user_id, paid]) => !selectedIds.has(user_id) && minorUnits(paid) > 0n)
+      .map(([user_id, paid]) => ({ user_id, paid }));
     return splitExpense(cost, split.method, selected.map(person => ({
       ...person,
-      paid: explicit ? person.paid : previous ? priorPaid.get(person.user_id) : person.user_id === me.id ? cost : undefined,
-    })));
+      paid: defaultPaid.get(person.user_id),
+    })), payerOnly);
   }
 
   function requireExpenseCost(cost: string) {

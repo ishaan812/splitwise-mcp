@@ -64,6 +64,21 @@ test("validate write previews and block all actual writes in read-only mode", as
   assert.ok(calls.every(call => call.method === "GET"));
 });
 
+test("equal splits preserve default payers outside the owed participants on create and update", async () => {
+  const { tools, calls } = setup();
+  const split = { method: "equal", participants: [{ person: "Grace" }] };
+  const expected = {
+    users__0__user_id: 11, users__0__paid_share: "3.01", users__0__owed_share: "0.00",
+    users__1__user_id: 22, users__1__paid_share: "0.00", users__1__owed_share: "3.01",
+  };
+  assert.equal((await tools.create_expense.invoke({ ...create, split })).ok, true);
+  assert.deepEqual(calls.at(-1)?.payload, {
+    group_id: 3, description: "Tea", cost: "3.01", currency_code: "USD", ...expected,
+  });
+  assert.equal((await tools.update_expense.invoke({ expense_id: 30, split })).ok, true);
+  assert.deepEqual(calls.at(-1)?.payload, expected);
+});
+
 test("list_expenses maps date filters and resolves friend, but does not silently combine scopes", async () => {
   const { tools, calls } = setup();
   const result = await tools.list_expenses.invoke({ friend: "grace", limit: 1, offset: 5, dated_after: "2025-01-01" });
