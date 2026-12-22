@@ -5,19 +5,39 @@ import {
 } from "@splitwise-mcp/core";
 import { createToolset, toolFailure } from "@splitwise-mcp/server";
 
-function ask(question: string, hidden = false): Promise<string> {
-  const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
-  if (hidden) {
-    const stream = rl as unknown as { _writeToOutput: (s: string) => void };
+function makePrompter() {
+  const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: Boolean(process.stdin.isTTY) });
+  const buffered: string[] = [];
+  const waiters: ((line: string) => void)[] = [];
+  let hidden = false;
+  const stream = rl as unknown as { _writeToOutput?: (s: string) => void };
+  if (stream._writeToOutput) {
     const write = stream._writeToOutput.bind(stream);
-    stream._writeToOutput = (chunk: string) => { if (!chunk.includes(question)) write("*".repeat(chunk.length)); else write(chunk); };
+    stream._writeToOutput = (chunk: string) => write(hidden ? "*".repeat(chunk.length) : chunk);
   }
-  return new Promise(resolve => rl.question(question, answer => { rl.close(); resolve(answer); }));
+  rl.on("line", line => {
+    const take = waiters.shift();
+    if (take) take(line); else buffered.push(line);
+  });
+  return {
+    close: () => rl.close(),
+    ask(questionText: string, hide = false): Promise<string> {
+      process.stdout.write(questionText);
+      hidden = hide;
+      return new Promise(resolve => {
+        const take = (line: string) => { hidden = false; if (hide) process.stdout.write("\n"); resolve(line); };
+        const pending = buffered.shift();
+        if (pending !== undefined) take(pending); else waiters.push(take);
+      });
+    },
+  };
 }
 
 async function login() {
-  const email = await ask("Splitwise email: ");
-  const password = await ask("Password (typed once, stored nowhere): ", true);
+  const prompter = makePrompter();
+  const email = await prompter.ask("Splitwise email: ");
+  const password = await prompter.ask("Password (typed once, stored nowhere): ", true);
+  prompter.close();
   const credentials = await loginWithPassword(email, password);
   const path = saveCredentials(credentials);
   const me = await new SplitwiseClient({ oauth: credentials }).currentUser();
