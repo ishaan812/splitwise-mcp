@@ -91,3 +91,8 @@ test("fromEnv prefers env tokens, then the file, then an api key", () => {
   assert.ok(key instanceof SplitwiseClient);
   assert.throws(() => SplitwiseClient.fromEnv(missing), /login|SPLITWISE_OAUTH/i);
 });
+
+test("formEncode drops undefined and encodes null as an empty string", async () => {
+  const { formEncode } = await import("@splitwise-mcp/core");
+  assert.deepEqual(formEncode({ a: 1, b: undefined, c: null, d: "x" }), { a: "1", c: "", d: "x" });
+});
