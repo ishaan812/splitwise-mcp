@@ -127,7 +127,7 @@ test("password login connects the account, shows its token once, then the home p
     assert.equal(statSync(accountsFile(dir)).mode & 0o777, 0o600);
 
     const body = await (await fetch(`${base}/`)).text();
-    assert.match(body, /Ada Lovelace/);
+    assert.doesNotMatch(body, /Ada Lovelace/, "the shared home page must not list connected accounts");
     assert.ok(!body.includes("tok123"), "the home page must not show the OAuth token");
     assert.ok(!body.includes(bearer), "the home page must not show the MCP bearer");
   } finally { await close(); }
@@ -166,8 +166,7 @@ test("two people share the server, and each bearer only reaches its own account"
     assert.equal((await callWhoami(base, bob.bearer)).data?.name, "bob User");
 
     const home = await (await fetch(`${base}/`)).text();
-    assert.match(home, /ada User/);
-    assert.match(home, /bob User/);
+    assert.doesNotMatch(home, /ada|bob/, "the shared page must not list who is connected");
   } finally { await close(); }
 });
 
@@ -178,7 +177,12 @@ test("disconnecting one account revokes only that bearer", async () => {
     const ada = await login(base, "ada@example.test");
     const bob = await login(base, "bob@example.test");
     const adaId = storedAccounts(dir).find(a => a.email === "ada@example.test")?.id ?? "";
-    const out = await fetch(`${base}/logout`, { method: "POST", redirect: "manual", body: new URLSearchParams({ id: adaId }) });
+    const byId = await fetch(`${base}/logout`, { method: "POST", redirect: "manual", body: new URLSearchParams({ id: adaId }) });
+    assert.equal(byId.status, 400, "an account ID alone must not disconnect anyone");
+    const wrong = await fetch(`${base}/logout`, { method: "POST", redirect: "manual", body: new URLSearchParams({ bearer: "not-a-token" }) });
+    assert.equal(wrong.status, 400);
+    assert.equal(storedAccounts(dir).length, 2);
+    const out = await fetch(`${base}/logout`, { method: "POST", redirect: "manual", body: new URLSearchParams({ bearer: `Bearer ${ada.bearer}` }) });
     assert.equal(out.status, 303);
 
     assert.equal((await fetch(`${base}/mcp`, { method: "POST", headers: { Authorization: `Bearer ${ada.bearer}` } })).status, 401);
@@ -326,10 +330,9 @@ test("cross-site form posts are rejected without disconnecting an account", asyn
   const { base, close } = await startServer({ fetchImpl: mockFetch() as typeof fetch, env: freshEnv(dir) });
   try {
     const { bearer } = await login(base, "ada@example.test");
-    const id = storedAccounts(dir)[0].id;
     const csrf = await fetch(`${base}/logout`, {
       method: "POST", headers: { Origin: "https://evil.example", "Sec-Fetch-Site": "cross-site" },
-      body: new URLSearchParams({ id }),
+      body: new URLSearchParams({ bearer }),
     });
     assert.equal(csrf.status, 403);
     assert.equal(storedAccounts(dir).length, 1, "logout must not have happened");
@@ -400,7 +403,7 @@ test("a UI password opens the console to remote browsers behind Basic auth and u
     const proxied = await fetch(`${base}/logout`, {
       method: "POST", redirect: "manual", headers: { ...basic(uiPassword), Origin: "https://splitwise.example.test" },
     });
-    assert.equal(proxied.status, 303);
+    assert.equal(proxied.status, 400, "passes the origin check and reaches the handler");
     const otherPort = await fetch(`${base}/logout`, {
       method: "POST", redirect: "manual", headers: { ...basic(uiPassword), Origin: "https://splitwise.example.test:8443" },
     });

@@ -55,9 +55,7 @@ function fallbackCopy(text, done) {
 }
 </script></body></html>`;
 
-export type AccountSummary = { id: string; name: string; email: string };
-
-export function homePage(accounts: AccountSummary[], error?: string): string {
+export function homePage(error?: string): string {
   return page("Connect a Splitwise account", `
   <div class="card">
     <form method="POST" action="/login">
@@ -87,15 +85,16 @@ export function homePage(accounts: AccountSummary[], error?: string): string {
       <button type="submit">Connect with token</button>
     </form>
   </div>
-  ${accounts.length ? `<div class="card">
-    <h2 style="margin-top:0">Connected accounts</h2>
-    ${accounts.map(a => `<form method="POST" action="/logout" class="account">
-      <input type="hidden" name="id" value="${esc(a.id)}">
-      <div><span class="ok">Connected</span> as ${esc(a.name)} (${esc(a.email)})</div>
+  <div class="card">
+    <h2 style="margin-top:0">Disconnect your account</h2>
+    <form method="POST" action="/logout">
+      <label for="bearer">Your MCP token (the Bearer value from your Option A config)</label>
+      <input type="password" id="bearer" name="bearer" required autocomplete="off">
       <button type="submit" class="danger">Disconnect</button>
-    </form>`).join("")}
-    <div class="note">Disconnecting revokes that account's MCP token on this server. Logging in again issues a new one.</div>
-  </div>` : ""}`);
+    </form>
+    <div class="note">Only the holder of an account's MCP token can disconnect it, and this page never lists who else
+    is connected. Lost your token? Log in again: that replaces your old token.</div>
+  </div>`);
 }
 
 export type ConnectInfo = {

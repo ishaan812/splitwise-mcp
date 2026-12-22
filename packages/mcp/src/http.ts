@@ -234,7 +234,6 @@ export function createHostedServer({
     clients.set(key, client);
     return client;
   };
-  const listed = () => accounts.map(({ id, name, email }) => ({ id, name, email }));
   return createHttpServer(async (request, response) => {
     try {
       const url = new URL(request.url ?? "/", "http://localhost");
@@ -292,7 +291,7 @@ export function createHostedServer({
         const pastedSecret = form.get("oauth_secret")?.trim() ?? "";
         const pasted = pastedToken !== "" || pastedSecret !== "";
         if (pasted ? !pastedToken || !pastedSecret : !email || !password) {
-          html(response, homePage(listed(), pasted ? "Token and secret are both required." : "Email and password are required."), 400);
+          html(response, homePage(pasted ? "Token and secret are both required." : "Email and password are required."), 400);
           return;
         }
         const confirmLink = form.get("confirm_link")?.trim() ?? "";
@@ -300,7 +299,7 @@ export function createHostedServer({
           try {
             await confirmLoginLink(confirmLink, fetchImpl);
           } catch (error) {
-            html(response, homePage(listed(), `Could not confirm that link: ${error instanceof Error ? error.message : String(error)}`), 400);
+            html(response, homePage(`Could not confirm that link: ${error instanceof Error ? error.message : String(error)}`), 400);
             return;
           }
         }
@@ -315,7 +314,7 @@ export function createHostedServer({
           const status = error instanceof SplitwiseError && typeof error.context.status === "number" ? ` (HTTP ${error.context.status})` : "";
           const message = error instanceof SplitwiseError && error.code === "AUTHENTICATION"
             ? `Splitwise rejected those credentials${status}${error.message.startsWith("Splitwise login failed") ? "." : `: ${error.message}`}` : `Could not reach Splitwise${status} — try again.`;
-          html(response, homePage(listed(), message), 401);
+          html(response, homePage(message), 401);
           return;
         }
         const name = [me.first_name, me.last_name].filter(Boolean).join(" ") || "Splitwise user";
@@ -344,8 +343,14 @@ export function createHostedServer({
 
       if (url.pathname === "/logout" && request.method === "POST") {
         const form = await readFormBody(request);
-        const id = form.get("id") ?? "";
-        if (accounts.some(a => a.id === id)) persist(accounts.filter(a => a.id !== id));
+        // Only the account's own MCP token disconnects it, so people sharing the site password can't revoke each other.
+        const bearer = (form.get("bearer") ?? "").trim().replace(/^Bearer\s+/i, "");
+        const owner = bearer ? findByBearer(accounts, bearer) : undefined;
+        if (!owner) {
+          html(response, homePage("That MCP token doesn't match any connected account."), 400);
+          return;
+        }
+        persist(accounts.filter(a => a.id !== owner.id));
         response.writeHead(303, { Location: "/" }).end();
         return;
       }
@@ -360,7 +365,7 @@ export function createHostedServer({
       }
 
       if (url.pathname === "/" && request.method === "GET") {
-        html(response, homePage(listed()));
+        html(response, homePage());
         return;
       }
 
