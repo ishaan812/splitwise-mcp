@@ -432,6 +432,10 @@ test("a UI password opens the console to remote browsers behind Basic auth and u
       method: "POST", headers: { ...basic(uiPassword), Origin: "https://splitwise.example.test" },
     });
     assert.equal(proxied.status, 200);
+    const otherPort = await fetch(`${base}/logout`, {
+      method: "POST", headers: { ...basic(uiPassword), Origin: "https://splitwise.example.test:8443" },
+    });
+    assert.equal(otherPort.status, 403);
   } finally { await close(); }
 });
 

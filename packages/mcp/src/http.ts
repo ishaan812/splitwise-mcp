@@ -167,13 +167,13 @@ function checkUiPassword(password: string, authorization: string | undefined): b
 // State-changing POSTs must come from pages this server served: browsers send
 // Origin on form posts, so a cross-site form (CSRF) is rejected even though
 // its Host header names this server.
-function sameSitePost(request: import("node:http").IncomingMessage, publicHost?: string): boolean {
+function sameSitePost(request: import("node:http").IncomingMessage, publicOrigin?: string): boolean {
   if (request.headers["sec-fetch-site"] === "cross-site") return false;
   const origin = request.headers.origin;
   if (!origin) return true;
   try {
-    const originHost = hostOf(new URL(origin).host);
-    return originHost === hostOf(request.headers.host) || (publicHost !== undefined && originHost === publicHost);
+    const parsed = new URL(origin);
+    return hostOf(parsed.host) === hostOf(request.headers.host) || parsed.origin === publicOrigin;
   } catch {
     return false;
   }
@@ -265,7 +265,7 @@ export function createHostedServer({
         response.writeHead(403).end();
         return;
       }
-      if (request.method === "POST" && !sameSitePost(request, publicHost)) {
+      if (request.method === "POST" && !sameSitePost(request, base?.origin)) {
         response.writeHead(403).end();
         return;
       }
