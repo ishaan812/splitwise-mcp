@@ -175,7 +175,9 @@ export class SplitwiseClient {
 
   async createExpense(payload: NewExpense, idempotencyKey?: string): Promise<Expense> {
     this.assertWritable();
-    const fingerprint = JSON.stringify(Object.entries(payload).filter(([, value]) => value !== undefined)
+    // Fingerprint the wire representation, not the input: omitted keys are
+    // dropped and nulls become empty strings, exactly as formEncode sends them.
+    const fingerprint = JSON.stringify(Object.entries(formEncode(payload as unknown as Record<string, unknown>))
       .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
     const now = this.#now();
     for (const [signature, entry] of this.#creates) {
