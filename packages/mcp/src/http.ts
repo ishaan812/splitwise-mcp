@@ -314,9 +314,10 @@ export function createHostedServer({
         const bearer = newBearer();
         // Logging in again replaces that person's record, revoking their old bearer.
         persist([
-          ...accounts.filter(a => a.oauth.token !== pair.token && !(accountEmail && a.email.toLowerCase() === accountEmail.toLowerCase())),
+          ...accounts.filter(a => a.splitwiseUserId !== me.id && a.oauth.token !== pair.token
+            && !(accountEmail && a.email.toLowerCase() === accountEmail.toLowerCase())),
           {
-            id: randomBytes(8).toString("hex"), bearerHash: hashBearer(bearer), oauth: pair,
+            id: randomBytes(8).toString("hex"), bearerHash: hashBearer(bearer), oauth: pair, splitwiseUserId: me.id,
             name, email: accountEmail, createdAt: new Date().toISOString(),
           },
         ]);

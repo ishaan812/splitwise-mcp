@@ -8,6 +8,8 @@ export type Account = {
   id: string;
   bearerHash: string;
   oauth: OAuthTokenPair;
+  /** Stable across email changes, so reconnecting always replaces the person's previous record. */
+  splitwiseUserId?: number;
   name: string;
   email: string;
   createdAt: string;

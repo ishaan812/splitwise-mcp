@@ -35,7 +35,9 @@ function multiFetch(input: unknown, init?: { body?: string; headers?: Record<str
   }
   if (path === "get_current_user") {
     const who = (/oauth_token="([^"]+)"/.exec(init?.headers?.Authorization ?? "")?.[1] ?? "").replace("-tok", "");
-    return Promise.resolve(Response.json({ user: { ...me, first_name: who, last_name: "User", email: `${who}@example.test` } }));
+    const email = who === "renamed" ? "ada.new@example.test" : `${who}@example.test`;
+    const id = who === "renamed" ? 1 : [...who].reduce((n, c) => n + c.charCodeAt(0), 0);
+    return Promise.resolve(Response.json({ user: { ...me, id, first_name: who, last_name: "User", email } }));
   }
   return Promise.resolve(Response.json({}, { status: 404 }));
 }
@@ -195,6 +197,29 @@ test("logging in again replaces the record and revokes the previous bearer", asy
     assert.equal(storedAccounts(dir).length, 1);
     assert.equal((await fetch(`${base}/mcp`, { method: "POST", headers: { Authorization: `Bearer ${first.bearer}` } })).status, 401);
     assert.equal((await callWhoami(base, second.bearer)).ok, true);
+  } finally { await close(); }
+});
+
+test("reconnecting with a new token and a changed email still replaces the old record", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sw-hosted-"));
+  const fetchImpl = ((input: unknown, init?: { body?: string; headers?: Record<string, string> }) => {
+    const auth = init?.headers?.Authorization ?? "";
+    // "first-tok" and "renamed-tok" are the same Splitwise user (id 1) before and after an email change
+    if (auth.includes('oauth_token="first-tok"')) {
+      return Promise.resolve(Response.json({ user: { ...me, id: 1, email: "ada.old@example.test" } }));
+    }
+    return multiFetch(input, init);
+  }) as typeof fetch;
+  const { base, close } = await startServer({ fetchImpl, env: freshEnv(dir) });
+  const paste = async (token: string) => /Bearer ([A-Za-z0-9_-]{24,})/.exec(await (await fetch(`${base}/login`, {
+    method: "POST", body: new URLSearchParams({ oauth_token: token, oauth_secret: "s" }),
+  })).text())?.[1] ?? "";
+  try {
+    const old = await paste("first-tok");
+    const fresh = await paste("renamed-tok");
+    assert.equal(storedAccounts(dir).length, 1);
+    assert.equal((await fetch(`${base}/mcp`, { method: "POST", headers: { Authorization: `Bearer ${old}` } })).status, 401);
+    assert.equal((await callWhoami(base, fresh)).ok, true);
   } finally { await close(); }
 });
 
