@@ -1,0 +1,16 @@
+{
+  "name": "@splitwise-mcp/server",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": { "splitwise-mcp": "./dist/main.js" },
+  "exports": {
+    ".": { "types": "./dist/tools.d.ts", "import": "./dist/tools.js" }
+  },
+  "files": ["dist"],
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@splitwise-mcp/core": "0.1.0",
+    "zod": "^4.0.0"
+  }
+}
