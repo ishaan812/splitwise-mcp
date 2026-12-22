@@ -179,7 +179,9 @@ test("MCP lists all capabilities and returns readable and structured results", a
   await client.connect(clientTransport);
   try {
     const { tools: listed } = await client.listTools();
-    assert.equal(listed.length, 13);
+    assert.equal(listed.length, 14);
+    assert.match(client.getInstructions() ?? "", /dry_run: false/);
+    assert.match(client.getInstructions() ?? "", /setup_help/);
     assert.equal(listed.find(tool => tool.name === "list_expenses")?.inputSchema.properties?.dated_after !== undefined, true);
     assert.equal(listed.find(tool => tool.name === "settle_up")?.annotations?.readOnlyHint, false);
     const result = await client.callTool({ name: "whoami" });
@@ -225,4 +227,26 @@ test("Streamable HTTP requires its own token and accepts SDK clients on loopback
     await client.close();
     await new Promise<void>((resolve, reject) => { server.close(error => error ? reject(error) : resolve()); });
   }
+});
+
+test("setup_help reports a connected account without exposing credentials", async () => {
+  const { tools } = setup();
+  const result = await tools.setup_help.invoke({});
+  assert.equal(result.ok, true);
+  assert.equal(result.ok && (result.data as { connected: boolean }).connected, true);
+  assert.doesNotMatch(JSON.stringify(result), /fixture-token/);
+});
+
+test("setup_help returns setup steps when Splitwise rejects the credentials", async () => {
+  const client = new SplitwiseClient({ apiKey: "not-connected", fetch: async () => Response.json({ error: "no" }, { status: 401 }) });
+  const tools = createToolset(client);
+  const result = await tools.setup_help.invoke({});
+  assert.equal(result.ok, true);
+  const data = result.ok ? result.data as { connected: boolean; error_code: string; setup: { stdio: string[]; browser: string[] } } : undefined;
+  assert.equal(data?.connected, false);
+  assert.equal(data?.error_code, "AUTHENTICATION");
+  assert.ok(data?.setup.stdio.some(step => step.includes("login")));
+  assert.ok(data?.setup.browser.some(step => step.includes("--http")));
+  const whoami = await tools.whoami.invoke({});
+  assert.equal(!whoami.ok && whoami.error.code, "AUTHENTICATION");
 });

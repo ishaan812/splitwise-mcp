@@ -94,6 +94,44 @@ function numericRef(value: Reference, minimum: number): number | undefined {
   return number;
 }
 
+export const AGENT_INSTRUCTIONS = `Splitwise account access for this user. Use these tools instead of guessing balances or asking the user to open the Splitwise app.
+
+Setup
+- Call setup_help first if any tool fails with code AUTHENTICATION, or whenever the user asks how to connect an account. It reports connection status and returns the exact steps to walk the user through. It never reveals tokens.
+
+Reading
+- whoami, list_groups, get_group, list_friends, get_balances, list_expenses, list_categories, list_currencies.
+- People and groups can be given by ID or by name; "me" means the connected account. An ambiguous name fails with AMBIGUOUS_NAME — ask the user which person or group is meant rather than picking one.
+
+Writing
+- create_expense, update_expense, delete_expense, settle_up and add_comment preview by default and change nothing. Show the preview to the user, get their explicit approval, then repeat the identical call with dry_run: false.
+- Never pass dry_run: false on a first attempt, and never on the user's behalf without their approval in the current conversation.
+- settle_up only records a payment that already happened outside Splitwise; it moves no money.
+- Money is always a decimal string such as "12.40", never a number. Splits must add up to the total; the server assigns rounding cents for you.
+
+Errors
+- Failures return ok: false with an error code. AUTHENTICATION: no working account — call setup_help. DUPLICATE_CREATE: the expense was already created, so treat it as done and do not retry. READ_ONLY: this server allows reads only; tell the user to restart it without SPLITWISE_READ_ONLY. AMBIGUOUS_NAME or NOT_FOUND: ask the user to clarify. INVALID_INPUT: fix the arguments. RATE_LIMITED or NETWORK_ERROR: wait and retry once. DAILY_EXPENSE_LIMIT: Splitwise refused another expense today.`;
+
+const SETUP_STEPS = {
+  stdio: [
+    "Build the server once: npm ci && npm run build in the splitwise-mcp checkout.",
+    "Log in once: node packages/cli/dist/main.js login, which asks for the user's Splitwise email and password. The password is only exchanged for a token and never stored.",
+    "The token is saved to ~/.config/splitwise-mcp/credentials.json (owner-only). This server picks it up on the next start, so restart it after logging in.",
+    "Alternatively set SPLITWISE_OAUTH_TOKEN and SPLITWISE_OAUTH_SECRET in this server's environment, for example from the hosted login page.",
+  ],
+  browser: [
+    "Start the hosted server: node packages/mcp/dist/main.js --http.",
+    "Ask the user to open http://127.0.0.1:3217/ in a browser on that machine and log in with their Splitwise email and password. The password is never stored.",
+    "The page then shows, once only, an MCP client config (Option A) and a raw token pair (Option B). Ask the user to paste whichever their agent needs into its MCP settings.",
+    "Revisit the same page later for connection status or to disconnect the account.",
+  ],
+  notes: [
+    "Set SPLITWISE_READ_ONLY=true if this agent should never write to Splitwise.",
+    "The token is permanent until revoked at https://secure.splitwise.com/account under \"Your apps\".",
+    "This project authenticates the way the official Splitwise app does rather than through a registered developer app, so it needs no paid plan but is unofficial and may break if Splitwise changes it.",
+  ],
+} as const;
+
 export function createToolset(client: SplitwiseClient) {
   const getGroupId = async (value: Reference) =>
     typeof value === "number" ? value : resolveGroup(value, await client.listGroups()).id;
@@ -134,6 +172,23 @@ export function createToolset(client: SplitwiseClient) {
   }
 
   return {
+    setup_help: define("Report whether a Splitwise account is connected and return the steps to connect one. Safe to call before any account exists; never reveals tokens.", z.strictObject({}), async () => {
+      try {
+        const user = personView(await client.currentUser());
+        return success(`Connected to Splitwise as ${user.name}. No setup needed; the other tools are ready to use.`, {
+          connected: true, account: user, notes: SETUP_STEPS.notes,
+        });
+      } catch (error) {
+        const code = error instanceof SplitwiseError ? error.code : "API_ERROR";
+        if (code === "NETWORK_ERROR" || code === "RATE_LIMITED") {
+          return success("Could not reach Splitwise to check the connection; try again shortly.", { connected: false, reachable: false, error_code: code });
+        }
+        return success(
+          "No Splitwise account is connected. Walk the user through one of the setup paths below, then call setup_help again to confirm.",
+          { connected: false, error_code: code, setup: SETUP_STEPS },
+        );
+      }
+    }),
     whoami: define("Show the Splitwise account connected to this server.", z.strictObject({}), async () => {
       const user = personView(await client.currentUser());
       return success(`Connected to Splitwise as ${user.name}.`, user);
@@ -306,7 +361,7 @@ export function createToolset(client: SplitwiseClient) {
 }
 
 export function createServer(tools: ReturnType<typeof createToolset>): McpServer {
-  const server = new McpServer({ name: "splitwise-mcp", version: "0.1.0" });
+  const server = new McpServer({ name: "splitwise-mcp", version: "0.1.0" }, { instructions: AGENT_INSTRUCTIONS });
   for (const [name, definition] of Object.entries(tools)) definition.register(server, name);
   return server;
 }

@@ -113,10 +113,15 @@ The bearer token is generated once and stored in `~/.config/splitwise-mcp/http-t
 
 This is a single-account, stateless server with a POST endpoint (no standalone SSE stream). `SPLITWISE_MCP_PORT` overrides the port. By default it binds loopback only; `SPLITWISE_MCP_HOST` changes the bind address. If you expose it beyond loopback (e.g. `0.0.0.0` so cloud agents can reach it), know that there is no TLS: anyone who can reach the port can attempt logins, and the bearer token is the only protection on `/mcp` — prefer a private network, Tailscale, or an SSH tunnel, and never reuse a Splitwise credential as the HTTP token.
 
+## Agent guidance
+
+The server tells agents how to use it: the MCP `initialize` response carries instructions covering preview-then-approve writes, name resolution, decimal money, and what to do for each error code. The `setup_help` tool works even before an account is connected (the stdio server starts without credentials). It reports whether an account is connected and, if not, returns the setup steps for the agent to walk the user through. It never returns tokens.
+
 ## Tools
 
 | Tool | Arguments and behavior |
 | --- | --- |
+| `setup_help` | Report connection status and the steps to connect an account. Works without credentials. |
 | `whoami` | Show the authenticated account. |
 | `list_groups` | List groups and member IDs. |
 | `get_group` | Pass `group` to get members and original/simplified debts. |
