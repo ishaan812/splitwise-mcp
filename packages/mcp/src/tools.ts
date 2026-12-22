@@ -1,9 +1,9 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod/v4";
 import {
-  decimal, displayName, minorUnits, resolveGroup, resolvePerson, shareFields, splitExpense, SplitwiseError,
+  decimal, displayName, minorUnits, resolveGroup, resolvePerson, shareFields, splitExpense, SplitwiseClient, SplitwiseError,
 } from "@splitwise-mcp/core";
-import type { Expense, ExpenseFields, Group, Person, Reference, SplitwiseClient } from "@splitwise-mcp/core";
+import type { Expense, ExpenseFields, Group, Person, Reference } from "@splitwise-mcp/core";
 
 const id = z.number().int().positive();
 const groupId = z.number().int().nonnegative();
@@ -110,7 +110,7 @@ Writing
 - Money is always a decimal string such as "12.40", never a number. Splits must add up to the total; the server assigns rounding cents for you.
 
 Errors
-- Failures return ok: false with an error code. AUTHENTICATION: no working account — call setup_help. DUPLICATE_CREATE: the expense was already created, so treat it as done and do not retry. READ_ONLY: this server allows reads only; tell the user to restart it without SPLITWISE_READ_ONLY. AMBIGUOUS_NAME or NOT_FOUND: ask the user to clarify. INVALID_INPUT: fix the arguments. RATE_LIMITED or NETWORK_ERROR: wait and retry once. DAILY_EXPENSE_LIMIT: Splitwise refused another expense today.`;
+- Failures return ok: false with an error code. AUTHENTICATION: no working account — call setup_help. DUPLICATE_CREATE: an identical expense was already attempted here; do not repeat it. Check list_expenses, and only create it again if it is missing. READ_ONLY: this server allows reads only; tell the user to restart it without SPLITWISE_READ_ONLY. AMBIGUOUS_NAME or NOT_FOUND: ask the user to clarify. INVALID_INPUT: fix the arguments. RATE_LIMITED: wait and retry once. NETWORK_ERROR: retry a read, but never repeat a write blindly — check with list_expenses or get_expense whether it went through, because Splitwise may have saved it before the connection dropped. DAILY_EXPENSE_LIMIT: Splitwise refused another expense today.`;
 
 const SETUP_STEPS = {
   stdio: [
@@ -118,6 +118,7 @@ const SETUP_STEPS = {
     "Log in once: node packages/cli/dist/main.js login, which asks for the user's Splitwise email and password. The password is only exchanged for a token and never stored.",
     "The token is saved to ~/.config/splitwise-mcp/credentials.json (owner-only). This server picks it up on the next start, so restart it after logging in.",
     "Alternatively set SPLITWISE_OAUTH_TOKEN and SPLITWISE_OAUTH_SECRET in this server's environment, for example from the hosted login page.",
+    "Those two environment variables take precedence over the saved credentials file, so if they are set and rejected, replace or unset them — logging in again will not help on its own.",
   ],
   browser: [
     "Start the hosted server: node packages/mcp/dist/main.js --http.",
@@ -131,6 +132,20 @@ const SETUP_STEPS = {
     "This project authenticates the way the official Splitwise app does rather than through a registered developer app, so it needs no paid plan but is unofficial and may break if Splitwise changes it.",
   ],
 } as const;
+
+// Without an account the tools still load, so setup_help can explain how to
+// connect one; every Splitwise call then reports AUTHENTICATION.
+export function clientFromEnv(env = process.env): SplitwiseClient {
+  try {
+    return SplitwiseClient.fromEnv(env);
+  } catch (error) {
+    if (!(error instanceof SplitwiseError) || error.code !== "AUTHENTICATION") throw error;
+    return new SplitwiseClient({
+      apiKey: "not-connected",
+      fetch: async () => Response.json({ error: "No Splitwise account is connected. Run setup_help for steps." }, { status: 401 }),
+    });
+  }
+}
 
 export function createToolset(client: SplitwiseClient) {
   const getGroupId = async (value: Reference) =>
