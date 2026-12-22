@@ -88,20 +88,25 @@ type HostedAuth =
   | { kind: "oauth"; oauth: OAuthTokenPair; key: string }
   | { kind: "apiKey"; apiKey: string; key: string };
 
-// The UI-managed credentials file is the most recent operator intent, so it
-// wins over environment variables in hosted mode (the opposite order from
-// fromEnv, which non-interactive uses rely on).
+// Precedence: explicit deployment configuration (the environment OAuth pair)
+// beats the shared credentials file, which is ambient state a CLI login on the
+// same machine also writes — a CLI login for a different account must not
+// hijack a server deployed with its own pair. A UI login during this process
+// beats both (handled by the caller): it is the most recent operator action
+// on this server. A malformed credentials file is treated as absent rather
+// than blocking the configured environment auth.
 function resolveHostedAuth(env: NodeJS.ProcessEnv): HostedAuth | undefined {
-  try {
-    const file = loadCredentials(credentialsPath(env));
-    if (file) return { kind: "oauth", oauth: file, key: `file:${file.token}` };
-  } catch {
-    return undefined;
-  }
   if (env.SPLITWISE_OAUTH_TOKEN && env.SPLITWISE_OAUTH_SECRET) {
     const oauth = { token: env.SPLITWISE_OAUTH_TOKEN, tokenSecret: env.SPLITWISE_OAUTH_SECRET };
-    return { kind: "oauth", oauth, key: `env:${oauth.token}` };
+    return { kind: "oauth", oauth, key: `env:${oauth.token}:${oauth.tokenSecret}` };
   }
+  let file: OAuthTokenPair | undefined;
+  try {
+    file = loadCredentials(credentialsPath(env));
+  } catch {
+    file = undefined;
+  }
+  if (file) return { kind: "oauth", oauth: file, key: `file:${file.token}:${file.tokenSecret}` };
   const apiKey = env.SPLITWISE_API_KEY?.trim();
   if (apiKey) return { kind: "apiKey", apiKey, key: `key:${apiKey}` };
   return undefined;
@@ -109,10 +114,54 @@ function resolveHostedAuth(env: NodeJS.ProcessEnv): HostedAuth | undefined {
 
 function readOnlyFromEnv(env: NodeJS.ProcessEnv): boolean {
   const setting = env.SPLITWISE_READ_ONLY?.trim().toLowerCase();
+  if (setting !== undefined && !["1", "true", "0", "false"].includes(setting)) {
+    throw new SplitwiseError("INVALID_INPUT", "SPLITWISE_READ_ONLY must be true, false, 1 or 0.");
+  }
   return setting === "1" || setting === "true";
 }
 
-const loopback = (address: string | undefined) => address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
+const bareIp = (address: string | undefined) => (address ?? "").replace(/^::ffff:/, "");
+const isLoopback = (address: string | undefined) => ["127.0.0.1", "::1"].includes(bareIp(address));
+
+// The UI is the operator's console, reachable only from the server machine
+// itself: loopback connections (including SSH tunnels, which present as
+// loopback), or a same-machine browser connecting to the server's own LAN
+// address. In the latter case the source address is the machine's own; a
+// remote visitor cannot complete a TCP handshake with that source spoofed.
+function operatorAccess(request: import("node:http").IncomingMessage): boolean {
+  if (isLoopback(request.socket.remoteAddress)) return true;
+  const remote = bareIp(request.socket.remoteAddress);
+  return remote !== "" && remote === bareIp(request.socket.localAddress);
+}
+
+function hostOf(headerValue: string | undefined): string {
+  return (headerValue ?? "").replace(/:\d+$/, "").replace(/^\[|\]$/g, "").toLowerCase();
+}
+
+// Host-header validation is the DNS-rebinding mitigation: a rebound attacker
+// page reaches the loopback socket, but the browser still sends the attacker's
+// hostname. Only loopback names/IPs and the socket's own local address are
+// accepted.
+function hostAllowed(request: import("node:http").IncomingMessage): boolean {
+  const hostname = hostOf(request.headers.host);
+  if (!hostname) return false;
+  if (hostname === "localhost" || isLoopback(hostname)) return true;
+  return hostname === bareIp(request.socket.localAddress).toLowerCase();
+}
+
+// State-changing POSTs must come from pages this server served: browsers send
+// Origin on form posts, so a cross-site form (CSRF) is rejected even though
+// its Host header names this server.
+function sameSitePost(request: import("node:http").IncomingMessage): boolean {
+  if (request.headers["sec-fetch-site"] === "cross-site") return false;
+  const origin = request.headers.origin;
+  if (!origin) return true;
+  try {
+    return hostOf(new URL(origin).host) === hostOf(request.headers.host);
+  } catch {
+    return false;
+  }
+}
 
 /** Full hosted server: login UI + bearer-protected streamable HTTP MCP endpoint. */
 export function createHostedServer({ token, fetchImpl, env = process.env }: HostedServerOptions): Server {
@@ -121,24 +170,31 @@ export function createHostedServer({ token, fetchImpl, env = process.env }: Host
   if (!/^[\x21-\x7e]{24,}$/.test(token)) {
     throw new SplitwiseError("AUTHENTICATION", "Set SPLITWISE_MCP_HTTP_TOKEN to a separate random token of at least 24 characters.");
   }
+  // Validated once so an invalid value fails fast at startup — the same
+  // behavior as the CLI — instead of silently enabling writes.
+  const readOnly = readOnlyFromEnv(env);
   // Disconnect disables auth entirely until the next UI login, even when
   // environment variables would otherwise keep an account connected.
   let loggedOut = false;
+  // A UI login during this process wins over every other source: it is the
+  // most recent operator action on this server. Cleared on disconnect; the
+  // file it writes still bootstraps the account across restarts.
+  let uiAuth: HostedAuth | undefined;
   // Clients are cached by credential identity so the process-local duplicate
   // protection in the client spans separate MCP requests; a credential change
-  // (login, logout, manual file edit) builds a fresh one.
+  // (login, logout, manual file edit — token or secret) builds a fresh one.
   let cachedKey: string | undefined;
   let cachedClient: SplitwiseClient | undefined;
   const currentClient = (): SplitwiseClient | undefined => {
     if (loggedOut) return undefined;
-    const auth = resolveHostedAuth(env);
+    const auth = uiAuth ?? resolveHostedAuth(env);
     if (!auth) {
       cachedKey = undefined;
       cachedClient = undefined;
       return undefined;
     }
     if (auth.key !== cachedKey) {
-      const options = { readOnly: readOnlyFromEnv(env), ...(fetchImpl ? { fetch: fetchImpl } : {}) };
+      const options = { readOnly, ...(fetchImpl ? { fetch: fetchImpl } : {}) };
       cachedClient = auth.kind === "oauth"
         ? new SplitwiseClient({ oauth: auth.oauth, ...options })
         : new SplitwiseClient({ apiKey: auth.apiKey, ...options });
@@ -160,12 +216,16 @@ export function createHostedServer({ token, fetchImpl, env = process.env }: Host
         return;
       }
 
-      // The UI is the operator's console: loopback only, even when the server
-      // is exposed for remote agents. Remote operators reach it through an SSH
-      // tunnel or their private network's loopback, never directly — otherwise
-      // any visitor with a Splitwise account could log in, read the shared
-      // bearer, see account details, or disconnect the operator's account.
-      if (!loopback(request.socket.remoteAddress)) {
+      // The UI is the operator's console: same-machine only, even when the
+      // server is exposed for remote agents — otherwise any visitor with a
+      // Splitwise account could log in, read the shared bearer, see account
+      // details, or disconnect the operator's account. Remote operators reach
+      // it through an SSH tunnel (which presents as loopback).
+      if (!operatorAccess(request) || !hostAllowed(request)) {
+        response.writeHead(403).end();
+        return;
+      }
+      if (request.method === "POST" && !sameSitePost(request)) {
         response.writeHead(403).end();
         return;
       }
@@ -191,6 +251,7 @@ export function createHostedServer({ token, fetchImpl, env = process.env }: Host
         }
         saveCredentials(pair, credentialsPath(env));
         loggedOut = false;
+        uiAuth = { kind: "oauth", oauth: pair, key: `ui:${pair.token}:${pair.tokenSecret}` };
         const name = [me.first_name, me.last_name].filter(Boolean).join(" ") || "Splitwise user";
         const host = request.headers.host ?? "127.0.0.1";
         const id = randomBytes(16).toString("hex");
@@ -207,6 +268,7 @@ export function createHostedServer({ token, fetchImpl, env = process.env }: Host
       if (url.pathname === "/logout" && request.method === "POST") {
         rmSync(credentialsPath(env), { force: true });
         loggedOut = true;
+        uiAuth = undefined;
         html(response, loginPage());
         return;
       }

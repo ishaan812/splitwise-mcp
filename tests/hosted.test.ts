@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, existsSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -205,7 +206,7 @@ test("logout disconnects even when auth comes from environment variables", async
   } finally { await close(); }
 });
 
-test("UI routes reject non-loopback clients while /mcp stays reachable", async () => {
+test("a same-machine browser reaching the server through its LAN address can use the UI", async () => {
   const dir = mkdtempSync(join(tmpdir(), "sw-hosted-"));
   const env = freshEnv(dir);
   const server = createHostedServer({ token: TOKEN, fetchImpl: mockFetch() as typeof fetch, env });
@@ -216,11 +217,163 @@ test("UI routes reject non-loopback clients while /mcp stays reachable", async (
     .find(i => i && i.family === "IPv4" && !i.internal)?.address;
   try {
     if (!lan) return; // no non-loopback interface in this environment
+    // from this machine the connection's source is the machine's own address,
+    // which a remote visitor cannot spoof through a TCP handshake
     const page = await fetch(`http://${lan}:${addr.port}/`);
-    assert.equal(page.status, 403);
+    assert.equal(page.status, 200);
     const mcp = await fetch(`http://${lan}:${addr.port}/mcp`, { method: "POST" });
     assert.notEqual(mcp.status, 403); // 503 without auth or 401 without bearer — but never the UI block
   } finally {
     await new Promise<void>((resolve, reject) => { server.close(e => e ? reject(e) : resolve()); });
+  }
+});
+
+test("cross-site form posts are rejected without disconnecting the account", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sw-hosted-"));
+  const env = freshEnv(dir);
+  const { base, close } = await startServer({ fetchImpl: mockFetch() as typeof fetch, env });
+  try {
+    await fetch(`${base}/login`, {
+      method: "POST", body: new URLSearchParams({ email: "ada@example.test", password: "correct horse" }),
+    });
+    assert.ok(existsSync(env.SPLITWISE_CREDENTIALS_FILE as string));
+    const csrf = await fetch(`${base}/logout`, {
+      method: "POST", headers: { Origin: "https://evil.example", "Sec-Fetch-Site": "cross-site" },
+    });
+    assert.equal(csrf.status, 403);
+    assert.ok(existsSync(env.SPLITWISE_CREDENTIALS_FILE as string), "logout must not have happened");
+    const headers = { Authorization: `Bearer ${TOKEN}` };
+    assert.notEqual((await fetch(`${base}/mcp`, { method: "POST", headers })).status, 503);
+  } finally { await close(); }
+});
+
+test("pages served to a foreign Host header (DNS rebinding) are rejected", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sw-hosted-"));
+  const env = freshEnv(dir);
+  const { base, close } = await startServer({ fetchImpl: mockFetch() as typeof fetch, env });
+  const port = Number(new URL(base).port);
+  // undici always sets Host from the URL, so use a raw request to control it
+  const rawStatus = (method: string, path: string, host: string) => new Promise<number>((resolve, reject) => {
+    const request = httpRequest({ port, host: "127.0.0.1", method, path, headers: { Host: host } }, res => {
+      res.resume();
+      res.on("end", () => resolve(res.statusCode ?? 0));
+    });
+    request.on("error", reject);
+    request.end();
+  });
+  try {
+    assert.equal(await rawStatus("GET", "/", "evil.example"), 403);
+    assert.equal(await rawStatus("POST", "/login", "evil.example"), 403);
+    assert.ok(!existsSync(env.SPLITWISE_CREDENTIALS_FILE as string));
+  } finally { await close(); }
+});
+
+test("a malformed credentials file does not block the environment OAuth pair", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sw-hosted-"));
+  const env = {
+    ...freshEnv(dir),
+    SPLITWISE_OAUTH_TOKEN: "env-tok", SPLITWISE_OAUTH_SECRET: "env-sec",
+  };
+  writeFileSync(env.SPLITWISE_CREDENTIALS_FILE as string, "{not json");
+  const { base, close } = await startServer({ fetchImpl: mockFetch() as typeof fetch, env });
+  try {
+    const headers = { Authorization: `Bearer ${TOKEN}` };
+    assert.notEqual((await fetch(`${base}/mcp`, { method: "POST", headers })).status, 503);
+  } finally { await close(); }
+});
+
+test("invalid SPLITWISE_READ_ONLY fails fast at server creation", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sw-hosted-"));
+  assert.throws(
+    () => createHostedServer({ token: TOKEN, env: { ...freshEnv(dir), SPLITWISE_READ_ONLY: "yes" } }),
+    /SPLITWISE_READ_ONLY/,
+  );
+});
+
+function tokenUserFetch(input: unknown, init?: { headers?: Record<string, string> }): Promise<Response> {
+  const url = new URL(String(input));
+  const path = url.pathname.replace("/api/v3.0/", "");
+  if (path === "get_direct_access_token") {
+    return Promise.resolve(Response.json({ oauth_token: "ui-tok", oauth_secret: "ui-sec" }));
+  }
+  if (path !== "get_current_user") return Promise.resolve(Response.json({}, { status: 404 }));
+  const token = /oauth_token="([^"]+)"/.exec(init?.headers?.Authorization ?? "")?.[1];
+  const names: Record<string, [string, string]> = {
+    "env-tok": ["Env", "Account"],
+    "ui-tok": ["Ui", "Account"],
+  };
+  const [first, last] = names[token ?? ""] ?? ["File", "Account"];
+  return Promise.resolve(Response.json({ user: { ...me, first_name: first, last_name: last } }));
+}
+
+test("the environment OAuth pair beats the shared credentials file", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sw-hosted-"));
+  const env = {
+    ...freshEnv(dir),
+    SPLITWISE_OAUTH_TOKEN: "env-tok", SPLITWISE_OAUTH_SECRET: "env-sec",
+  };
+  writeFileSync(
+    env.SPLITWISE_CREDENTIALS_FILE as string,
+    JSON.stringify({ token: "file-tok", tokenSecret: "file-sec" }),
+  );
+  const { base, close } = await startServer({ fetchImpl: tokenUserFetch as typeof fetch, env });
+  try {
+    const body = await (await fetch(`${base}/`)).text();
+    assert.match(body, /Env Account/);
+    assert.ok(!body.includes("File Account"));
+  } finally { await close(); }
+});
+
+test("a UI login during the process overrides the environment OAuth pair", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sw-hosted-"));
+  const env = {
+    ...freshEnv(dir),
+    SPLITWISE_OAUTH_TOKEN: "env-tok", SPLITWISE_OAUTH_SECRET: "env-sec",
+  };
+  const { base, close } = await startServer({ fetchImpl: tokenUserFetch as typeof fetch, env });
+  try {
+    assert.match(await (await fetch(`${base}/`)).text(), /Env Account/);
+    await fetch(`${base}/login`, {
+      method: "POST", body: new URLSearchParams({ email: "ada@example.test", password: "correct horse" }),
+    });
+    const body = await (await fetch(`${base}/`)).text();
+    assert.match(body, /Ui Account/);
+    assert.ok(!body.includes("Env Account"));
+  } finally { await close(); }
+});
+
+test("correcting only the stored OAuth secret rebuilds the client", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sw-hosted-"));
+  const env = freshEnv(dir);
+  const file = env.SPLITWISE_CREDENTIALS_FILE as string;
+  let creates = 0;
+  const counting = async (input: unknown): Promise<Response> => {
+    const url = new URL(String(input));
+    const path = url.pathname.replace("/api/v3.0/", "");
+    if (path === "get_current_user") return Response.json({ user: me });
+    if (path === "get_friends") return Response.json({ friends: [] });
+    if (path === "get_groups") return Response.json({ groups: [] });
+    if (path === "create_expense") { creates += 1; return Response.json({ expenses: [{ id: 99, description: "Tea", cost: "3.01" }], errors: {} }); }
+    return Response.json({}, { status: 404 });
+  };
+  writeFileSync(file, JSON.stringify({ token: "tok123", tokenSecret: "wrong-sec" }));
+  const { base, close } = await startServer({ fetchImpl: counting as typeof fetch, env });
+  const client = new Client({ name: "fixture", version: "0" });
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+      requestInit: { headers: { Authorization: `Bearer ${TOKEN}` } },
+    }));
+    const args = { description: "Tea", cost: "3.01", currency_code: "USD", split: { method: "equal", participants: [{ person: "me" }] }, dry_run: false };
+    await client.callTool({ name: "create_expense", arguments: args });
+    assert.equal(creates, 1);
+    // the operator corrects only the secret; the repeated create must hit a
+    // rebuilt client (empty duplicate guard), not the stale one's rejection
+    writeFileSync(file, JSON.stringify({ token: "tok123", tokenSecret: "sec123" }));
+    const retry = await client.callTool({ name: "create_expense", arguments: args });
+    assert.equal((retry.structuredContent as { ok: boolean }).ok, true);
+    assert.equal(creates, 2);
+  } finally {
+    await client.close().catch(() => {});
+    await close();
   }
 });
