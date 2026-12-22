@@ -23,7 +23,7 @@ function setup(readOnly = false, created: Expense = expense) {
   const client = new SplitwiseClient({ apiKey: "fixture-token", readOnly, fetch: async (input, init) => {
     const url = new URL(String(input));
     const path = url.pathname.replace("/api/v3.0/", "");
-    calls.push({ path, query: url.searchParams, method: init?.method, payload: init?.body && JSON.parse(String(init.body)) });
+    calls.push({ path, query: url.searchParams, method: init?.method, payload: init?.body && Object.fromEntries(new URLSearchParams(String(init.body))) });
     return responses[path] ? Response.json(responses[path]) : Response.json({}, { status: 404 });
   } });
   return { calls, tools: createToolset(client) };
@@ -41,10 +41,10 @@ test("create previews group split by name, writes flattened shares and detects d
   assert.ok(calls.every(call => call.method === "GET"));
   const result = await tools.create_expense.invoke(create);
   assert.equal(result.ok, true);
-  assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1)?.payload)), {
-    group_id: 3, description: "Tea", cost: "3.01", currency_code: "USD",
-    users__0__user_id: 11, users__0__paid_share: "3.01", users__0__owed_share: "1.51",
-    users__1__user_id: 22, users__1__paid_share: "0.00", users__1__owed_share: "1.50",
+  assert.deepEqual(calls.at(-1)?.payload, {
+    group_id: "3", description: "Tea", cost: "3.01", currency_code: "USD",
+    users__0__user_id: "11", users__0__paid_share: "3.01", users__0__owed_share: "1.51",
+    users__1__user_id: "22", users__1__paid_share: "0.00", users__1__owed_share: "1.50",
   });
   const duplicate = await tools.create_expense.invoke(create);
   assert.equal(!duplicate.ok && duplicate.error.code, "DUPLICATE_CREATE");
@@ -69,12 +69,12 @@ test("equal splits preserve default payers outside the owed participants on crea
   const { tools, calls } = setup();
   const split = { method: "equal", participants: [{ person: "Grace" }] };
   const expected = {
-    users__0__user_id: 11, users__0__paid_share: "3.01", users__0__owed_share: "0.00",
-    users__1__user_id: 22, users__1__paid_share: "0.00", users__1__owed_share: "3.01",
+    users__0__user_id: "11", users__0__paid_share: "3.01", users__0__owed_share: "0.00",
+    users__1__user_id: "22", users__1__paid_share: "0.00", users__1__owed_share: "3.01",
   };
   assert.equal((await tools.create_expense.invoke({ ...create, split })).ok, true);
   assert.deepEqual(calls.at(-1)?.payload, {
-    group_id: 3, description: "Tea", cost: "3.01", currency_code: "USD", ...expected,
+    group_id: "3", description: "Tea", cost: "3.01", currency_code: "USD", ...expected,
   });
   assert.equal((await tools.update_expense.invoke({ expense_id: 30, split })).ok, true);
   assert.deepEqual(calls.at(-1)?.payload, expected);
@@ -104,15 +104,15 @@ test("metadata updates are partial and split replacements preserve existing paid
   const { tools, calls } = setup();
   assert.equal((await tools.update_expense.invoke({ expense_id: 30, description: "Lunch" })).ok, true);
   assert.equal(calls.length, 1);
-  assert.deepEqual(JSON.parse(JSON.stringify(calls[0].payload)), { description: "Lunch" });
+  assert.deepEqual(calls[0].payload, { description: "Lunch" });
   assert.equal((await tools.update_expense.invoke({ expense_id: 30, cost: "4.00" })).ok, false);
   const result = await tools.update_expense.invoke({
     expense_id: 30, split: { method: "exact", participants: [{ person: "me", value: "1" }, { person: "Grace Hopper", value: "2.01" }] },
   });
   assert.equal(result.ok, true);
-  assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1)?.payload)), {
-    users__0__user_id: 11, users__0__paid_share: "3.01", users__0__owed_share: "1.00",
-    users__1__user_id: 22, users__1__paid_share: "0.00", users__1__owed_share: "2.01",
+  assert.deepEqual(calls.at(-1)?.payload, {
+    users__0__user_id: "11", users__0__paid_share: "3.01", users__0__owed_share: "1.00",
+    users__1__user_id: "22", users__1__paid_share: "0.00", users__1__owed_share: "2.01",
   });
 });
 
@@ -142,9 +142,9 @@ test("settlement posts a payment expense with directional shares and uses the cr
   assert.equal(posts.length, 1);
   assert.equal(posts[0].path, "create_expense");
   assert.deepEqual(posts[0].payload, {
-    group_id: 3, description: "Payment", cost: "2.50", currency_code: "USD", payment: true,
-    users__0__user_id: 11, users__0__paid_share: "0.00", users__0__owed_share: "2.50",
-    users__1__user_id: 22, users__1__paid_share: "2.50", users__1__owed_share: "0.00",
+    group_id: "3", description: "Payment", cost: "2.50", currency_code: "USD", payment: "true",
+    users__0__user_id: "11", users__0__paid_share: "0.00", users__0__owed_share: "2.50",
+    users__1__user_id: "22", users__1__paid_share: "2.50", users__1__owed_share: "0.00",
   });
 });
 
@@ -158,7 +158,7 @@ test("settlement reports an unconfirmed payment with the new expense ID and does
   assert.equal(!duplicate.ok && duplicate.error.code, "DUPLICATE_CREATE");
   const posts = calls.filter(call => call.method === "POST");
   assert.equal(posts.length, 1);
-  assert.equal((posts[0].payload as { group_id: number }).group_id, 0);
+  assert.equal((posts[0].payload as { group_id: string }).group_id, "0");
 });
 
 test("delete reports API rejection even with HTTP 200", async () => {

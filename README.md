@@ -1,24 +1,41 @@
 # Splitwise MCP
 
-Use your Splitwise account from an agent through MCP, a CLI, or a typed TypeScript client. This is an unofficial project using the [official Splitwise v3.0 API](https://dev.splitwise.com/). It does not scrape the app or call private endpoints.
+Use your Splitwise account from an agent through MCP, a CLI, or a typed TypeScript client — **for free, no Splitwise Pro required**.
+
+This project talks to the same `api/v3.0` endpoints the official Splitwise mobile app uses, authenticated the same way the app authenticates: OAuth 1.0 requests signed with the app credentials, plus a user token obtained from a one-time email/password login. It does not scrape HTML and does not need a registered developer app.
 
 ## Do I need Splitwise Pro?
 
-No paid subscription is currently listed as a general prerequisite for the self-serve API. A personal API key is free to generate for your own account. Splitwise's [API terms](https://dev.splitwise.com/#section/Terms-of-Use) restrict the self-serve API to non-commercial use and say Splitwise may make access conditional on an active Pro subscription in the future.
+No. As of November 2026, Splitwise requires a Pro subscription to *register a developer app* — which makes the documented "personal API key" path a paid feature, and Pro-gated keys stop working when a subscription lapses. The mobile app's own credentials cannot be gated the same way without breaking the app for every free user, so this project uses them instead.
 
-Splitwise's [help center](https://kb.splitwise.com/pro/what-is-splitwise-pro) says free accounts can add up to 4 expenses per day in the app. The public API spec does not say how that quota is enforced through the API. This project does not promise unlimited writes or bypass account limits: it surfaces recognized daily-limit and Pro-required responses and does not retry them.
+Honest tradeoffs:
+
+- **Terms of service:** this access path is unofficial; Splitwise's [terms](https://secure.splitwise.com/terms) do not bless third-party automation. Worst case is account suspension. Keep request volume low and this is a personal-use risk to accept or not.
+- **Fragility:** the embedded app credentials could rotate in a future app release, or the login endpoint could change. When it does, this project will need a matching update.
+- **Not commercial:** Splitwise's API terms still apply — do not put this behind a paid service.
+
+Splitwise's [help center](https://kb.splitwise.com/pro/what-is-splitwise-pro) says free accounts can add a limited number of expenses per day in the app; the same limit may apply through these endpoints. The client surfaces recognized daily-limit and Pro-required responses rather than retrying them.
 
 ## Setup
 
-1. Register an app at [secure.splitwise.com/apps](https://secure.splitwise.com/apps) and generate a personal API key on the app's details page. Treat it like a password.
-2. Clone this repo and build it with Node.js 22 or newer:
+1. Clone this repo and build it with Node.js 22 or newer:
 
    ```sh
    npm ci
    npm run build
    ```
 
-3. Set `SPLITWISE_API_KEY` in your shell or MCP client's private config. Set `SPLITWISE_READ_ONLY=true` when an agent does not need write access. Read-only mode allows previews but blocks all write requests. Agents with write access should use `dry_run: true` and get human approval before executing a write.
+2. Log in once — your password is used only for this exchange and never stored:
+
+   ```sh
+   node packages/cli/dist/main.js login
+   ```
+
+   The resulting OAuth token is saved to `~/.config/splitwise-mcp/credentials.json` (mode `0600`; override with `SPLITWISE_CREDENTIALS_FILE`). It is permanent until you revoke it at [secure.splitwise.com/account](https://secure.splitwise.com/account) under "Your apps". For headless use, set `SPLITWISE_OAUTH_TOKEN` and `SPLITWISE_OAUTH_SECRET` instead.
+
+3. Set `SPLITWISE_READ_ONLY=true` when an agent does not need write access. Read-only mode allows previews but blocks all write requests. Agents with write access should use `dry_run: true` and get human approval before executing a write.
+
+If you do have Pro and a personal API key, `SPLITWISE_API_KEY` still works as a fallback.
 
 ### CLI and SDK
 
@@ -48,7 +65,6 @@ In Claude Desktop, open **Settings → Developer → Edit Config** and add this 
       "command": "/absolute/path/to/node",
       "args": ["/absolute/path/to/splitwise-mcp/packages/mcp/dist/main.js"],
       "env": {
-        "SPLITWISE_API_KEY": "<your personal key>",
         "SPLITWISE_READ_ONLY": "true"
       }
     }
@@ -58,7 +74,7 @@ In Claude Desktop, open **Settings → Developer → Edit Config** and add this 
 
 ### Cursor (stdio)
 
-Put this in `~/.cursor/mcp.json` (or a private, untracked `.cursor/mcp.json`), with `SPLITWISE_API_KEY` in the environment Cursor starts with:
+Put this in `~/.cursor/mcp.json` (or a private, untracked `.cursor/mcp.json`). The server reads the credentials file `splitwise login` wrote, or `SPLITWISE_OAUTH_TOKEN`/`SPLITWISE_OAUTH_SECRET` if you set them:
 
 ```json
 {
@@ -67,7 +83,6 @@ Put this in `~/.cursor/mcp.json` (or a private, untracked `.cursor/mcp.json`), w
       "command": "/absolute/path/to/node",
       "args": ["/absolute/path/to/splitwise-mcp/packages/mcp/dist/main.js"],
       "env": {
-        "SPLITWISE_API_KEY": "${env:SPLITWISE_API_KEY}",
         "SPLITWISE_READ_ONLY": "true"
       }
     }
@@ -86,7 +101,7 @@ Set a separate random `SPLITWISE_MCP_HTTP_TOKEN` of at least 24 characters and r
 }
 ```
 
-This is a single-account, stateless, loopback-only server with a POST endpoint (no standalone SSE stream). `SPLITWISE_MCP_PORT` overrides the port. Do not expose it through a public proxy or reuse your Splitwise API key as the local HTTP token.
+This is a single-account, stateless, loopback-only server with a POST endpoint (no standalone SSE stream). `SPLITWISE_MCP_PORT` overrides the port. Do not expose it through a public proxy or reuse a Splitwise credential as the local HTTP token.
 
 ## Tools
 
@@ -129,10 +144,10 @@ People and groups accept numeric IDs or names. A digit-only group string is trea
 
 ## Development
 
-- `packages/core`: typed client, error normalization, name resolution, and decimal split math. Types cover the used fields from the [upstream OpenAPI spec](https://github.com/splitwise/api-docs/tree/7d3490d753600cfd59a4b32fe056a822071e8b1b); flattened share keys and the partial update payload are modeled by hand.
+- `packages/core`: OAuth 1.0 signing, login and credential storage, typed client, error normalization, name resolution, and decimal split math. Types cover the used fields from the [upstream OpenAPI spec](https://github.com/splitwise/api-docs/tree/7d3490d753600cfd59a4b32fe056a822071e8b1b); flattened share keys and the partial update payload are modeled by hand.
 - `packages/mcp`: tool schemas and handlers, stdio and Streamable HTTP using the official MCP SDK.
 - `packages/cli`: thin JSON CLI over the same handlers.
 
-From the checkout: `npm run typecheck`, `npm test`, and `npm run build`. Tests use synthetic fixtures and mocked Splitwise requests. With a personal key already set, run `SPLITWISE_LIVE_TESTS=1 npm run test:live` for a read-only check against Splitwise.
+From the checkout: `npm run typecheck`, `npm test`, and `npm run build`. Tests use synthetic fixtures and mocked Splitwise requests. With credentials already set up, run `SPLITWISE_LIVE_TESTS=1 npm run test:live` for a read-only check against Splitwise.
 
 MIT licensed. Not affiliated with Splitwise.
