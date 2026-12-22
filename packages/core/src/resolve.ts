@@ -10,9 +10,8 @@ function resolve<T extends { id: number }>(
 ): T {
   const unique = [...new Map(values.map(v => [v.id, v])).values()];
   const name = typeof ref === "string" ? normalize(ref) : "";
-  const byId = typeof ref === "number" || /^\d+$/.test(name);
-  let matches = unique.filter(v => byId ? v.id === Number(ref) : normalize(label(v)) === name);
-  if (!byId && matches.length === 0 && first) {
+  let matches = unique.filter(v => typeof ref === "number" ? v.id === ref : normalize(label(v)) === name);
+  if (typeof ref === "string" && matches.length === 0 && first) {
     matches = unique.filter(v => normalize(first(v)) === name);
   }
   if (matches.length === 1) return matches[0];
@@ -24,5 +23,17 @@ function resolve<T extends { id: number }>(
   throw new SplitwiseError("NOT_FOUND", `No matching ${kind} was found.`);
 }
 
-export const resolveGroup = (ref: Reference, groups: Group[]) => resolve(ref, groups, g => g.name, "group");
-export const resolvePerson = (ref: Reference, people: Person[]) => resolve(ref, people, displayName, "person", p => p.first_name);
+function stringId(ref: Reference): number | undefined {
+  if (typeof ref !== "string") return undefined;
+  const name = normalize(ref);
+  return /^\d+$/.test(name) ? Number(name) : undefined;
+}
+
+export function resolveGroup(ref: Reference, groups: Group[]): Group {
+  const id = stringId(ref);
+  const knownId = id !== undefined && Number.isSafeInteger(id) && groups.some(group => group.id === id);
+  return resolve(knownId ? id : ref, groups, g => g.name, "group");
+}
+
+export const resolvePerson = (ref: Reference, people: Person[]) =>
+  resolve(stringId(ref) ?? ref, people, displayName, "person", p => p.first_name);

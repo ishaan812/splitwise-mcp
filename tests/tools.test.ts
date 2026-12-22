@@ -12,7 +12,8 @@ import { expense, friend, group, me } from "./fixtures.js";
 function setup(readOnly = false, created: Expense = expense) {
   const calls: { path: string; query: URLSearchParams; method?: string; payload?: unknown }[] = [];
   const responses: Record<string, object> = {
-    get_current_user: { user: me }, get_groups: { groups: [group] },
+    get_current_user: { user: me },
+    get_groups: { groups: [group, { ...group, id: 4, name: "2026" }, { ...group, id: 5, name: "3" }] },
     "get_group/3": { group }, get_friends: { friends: [friend] },
     get_expenses: { expenses: [expense] }, "get_expense/30": { expense },
     create_expense: { expenses: [created], errors: {} }, "update_expense/30": { expenses: [expense] },
@@ -89,6 +90,14 @@ test("list_expenses maps date filters and resolves friend, but does not silently
   assert.equal(result.ok && (result.data as { next_offset: number }).next_offset, 6);
   assert.equal((await tools.list_expenses.invoke({ group: 0, friend: 22 })).ok, false);
   assert.equal((await tools.list_expenses.invoke({ group: "9007199254740993" })).ok, false);
+});
+
+test("digit-only group references prefer a known ID and otherwise resolve by name", async () => {
+  const { tools, calls } = setup();
+  assert.equal((await tools.list_expenses.invoke({ group: "2026" })).ok, true);
+  assert.equal(calls.at(-1)?.query.get("group_id"), "4");
+  assert.equal((await tools.list_expenses.invoke({ group: "3" })).ok, true);
+  assert.equal(calls.at(-1)?.query.get("group_id"), "3");
 });
 
 test("metadata updates are partial and split replacements preserve existing paid amounts unless supplied", async () => {
@@ -174,9 +183,11 @@ test("MCP lists all capabilities and returns readable and structured results", a
     assert.deepEqual(result.structuredContent, {
       ok: true, summary: "Connected to Splitwise as Ada Lovelace.", data: { id: 11, name: "Ada Lovelace" },
     });
+    assert.ok(Array.isArray(result.content));
     assert.deepEqual(result.content[0], { type: "text", text: "Connected to Splitwise as Ada Lovelace." });
     const date = await client.callTool({ name: "list_expenses", arguments: { dated_after: "2025-01-01" } });
     assert.equal(date.isError, false);
+    assert.ok(Array.isArray(date.content));
     const [summary, records] = date.content;
     assert.deepEqual(summary, { type: "text", text: "Found 1 expenses." });
     assert.ok(records?.type === "text");

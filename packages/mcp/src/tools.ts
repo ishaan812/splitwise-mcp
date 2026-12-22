@@ -95,7 +95,8 @@ function numericRef(value: Reference, minimum: number): number | undefined {
 }
 
 export function createToolset(client: SplitwiseClient) {
-  const getGroupId = async (value: Reference) => numericRef(value, 0) ?? resolveGroup(value, await client.listGroups()).id;
+  const getGroupId = async (value: Reference) =>
+    typeof value === "number" ? value : resolveGroup(value, await client.listGroups()).id;
   const getGroup = async (value: Reference) => client.getGroup(await getGroupId(value));
   const getFriendId = async (value: Reference) => numericRef(value, 1) ?? resolvePerson(value, await client.listFriends()).id;
   const resolveParticipant = (value: Reference, people: Person[], me: Person) =>

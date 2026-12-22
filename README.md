@@ -106,7 +106,7 @@ This is a single-account, stateless, loopback-only server with a POST endpoint (
 | `list_categories` | List categories and subcategories. |
 | `list_currencies` | List supported currencies. |
 
-People and groups accept numeric IDs or names. Person references in splits and settlements also accept `"me"`. If a name is ambiguous the error contains candidate IDs; retry with the intended ID. Expense filters cannot combine a group with a friend because the upstream API would ignore the friend filter.
+People and groups accept numeric IDs or names. A digit-only group string is treated as a name unless it matches a known group ID. Person references in splits and settlements also accept `"me"`. If a name is ambiguous the error contains candidate IDs; retry with the intended ID. Expense filters cannot combine a group with a friend because the upstream API would ignore the friend filter.
 
 `split` takes a `method` of `equal`, `exact`, `percent` or `shares`. Each entry in `participants` takes a `person`, plus a decimal-string `value` for non-equal methods and an optional decimal-string `paid` amount. Omit the list only for an equal split across all group members. Percentages must total 100; exact amounts and paid amounts must each total the cost. If no `paid` is supplied, create assumes you paid everything and update preserves the existing paid amounts. Any explicit `paid` amounts replace those defaults (omitted participants then pay zero). Equal, percentage and weighted splits allocate leftover cents to the largest fractional remainders, breaking ties by ascending user ID.
 
