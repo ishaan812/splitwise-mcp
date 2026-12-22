@@ -39,22 +39,25 @@ test("create previews group split by name, writes flattened shares and detects d
   assert.equal(preview.ok, true);
   assert.deepEqual(preview.ok && (preview.data as { shares: unknown }).shares, expectedShares);
   assert.ok(calls.every(call => call.method === "GET"));
-  const result = await tools.create_expense.invoke(create);
+  const unflagged = await tools.create_expense.invoke(create);
+  assert.equal(unflagged.ok && (unflagged.data as { dry_run?: boolean }).dry_run, true);
+  assert.ok(calls.every(call => call.method === "GET"));
+  const result = await tools.create_expense.invoke({ ...create, dry_run: false });
   assert.equal(result.ok, true);
   assert.deepEqual(calls.at(-1)?.payload, {
     group_id: "3", description: "Tea", cost: "3.01", currency_code: "USD",
     users__0__user_id: "11", users__0__paid_share: "3.01", users__0__owed_share: "1.51",
     users__1__user_id: "22", users__1__paid_share: "0.00", users__1__owed_share: "1.50",
   });
-  const duplicate = await tools.create_expense.invoke(create);
+  const duplicate = await tools.create_expense.invoke({ ...create, dry_run: false });
   assert.equal(!duplicate.ok && duplicate.error.code, "DUPLICATE_CREATE");
 });
 
 test("validate write previews and block all actual writes in read-only mode", async () => {
   const { tools, calls } = setup(true);
   const writes = [
-    [tools.create_expense, create], [tools.update_expense, { expense_id: 30, description: "Lunch" }],
-    [tools.delete_expense, { expense_id: 30 }], [tools.add_comment, { expense_id: 30, content: "Nice" }],
+    [tools.create_expense, { ...create, dry_run: false }], [tools.update_expense, { expense_id: 30, description: "Lunch", dry_run: false }],
+    [tools.delete_expense, { expense_id: 30, dry_run: false }], [tools.add_comment, { expense_id: 30, content: "Nice", dry_run: false }],
     [tools.settle_up, { ...settlement, dry_run: false }],
   ] as const;
   for (const [tool, input] of writes) {
@@ -72,11 +75,11 @@ test("equal splits preserve default payers outside the owed participants on crea
     users__0__user_id: "11", users__0__paid_share: "3.01", users__0__owed_share: "0.00",
     users__1__user_id: "22", users__1__paid_share: "0.00", users__1__owed_share: "3.01",
   };
-  assert.equal((await tools.create_expense.invoke({ ...create, split })).ok, true);
+  assert.equal((await tools.create_expense.invoke({ ...create, split, dry_run: false })).ok, true);
   assert.deepEqual(calls.at(-1)?.payload, {
     group_id: "3", description: "Tea", cost: "3.01", currency_code: "USD", ...expected,
   });
-  assert.equal((await tools.update_expense.invoke({ expense_id: 30, split })).ok, true);
+  assert.equal((await tools.update_expense.invoke({ expense_id: 30, split, dry_run: false })).ok, true);
   assert.deepEqual(calls.at(-1)?.payload, expected);
 });
 
@@ -102,12 +105,12 @@ test("digit-only group references prefer a known ID and otherwise resolve by nam
 
 test("metadata updates are partial and split replacements preserve existing paid amounts unless supplied", async () => {
   const { tools, calls } = setup();
-  assert.equal((await tools.update_expense.invoke({ expense_id: 30, description: "Lunch" })).ok, true);
+  assert.equal((await tools.update_expense.invoke({ expense_id: 30, description: "Lunch", dry_run: false })).ok, true);
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].payload, { description: "Lunch" });
   assert.equal((await tools.update_expense.invoke({ expense_id: 30, cost: "4.00" })).ok, false);
   const result = await tools.update_expense.invoke({
-    expense_id: 30, split: { method: "exact", participants: [{ person: "me", value: "1" }, { person: "Grace Hopper", value: "2.01" }] },
+    expense_id: 30, split: { method: "exact", participants: [{ person: "me", value: "1" }, { person: "Grace Hopper", value: "2.01" }] }, dry_run: false,
   });
   assert.equal(result.ok, true);
   assert.deepEqual(calls.at(-1)?.payload, {
@@ -163,7 +166,7 @@ test("settlement reports an unconfirmed payment with the new expense ID and does
 
 test("delete reports API rejection even with HTTP 200", async () => {
   const { tools } = setup();
-  const deletion = await tools.delete_expense.invoke({ expense_id: 30 });
+  const deletion = await tools.delete_expense.invoke({ expense_id: 30, dry_run: false });
   assert.equal(!deletion.ok && deletion.error.message, "already deleted");
 });
 
