@@ -80,6 +80,7 @@ export function loadOrCreateHttpToken(env = process.env): string {
 
 export type HostedServerOptions = {
   token: string;
+  hostname?: string;
   fetchImpl?: typeof fetch;
   env?: NodeJS.ProcessEnv;
 };
@@ -140,13 +141,14 @@ function hostOf(headerValue: string | undefined): string {
 
 // Host-header validation is the DNS-rebinding mitigation: a rebound attacker
 // page reaches the loopback socket, but the browser still sends the attacker's
-// hostname. Only loopback names/IPs and the socket's own local address are
-// accepted.
-function hostAllowed(request: import("node:http").IncomingMessage): boolean {
+// hostname. Accept loopback names/IPs, the socket's own local address, and
+// the configured hostname.
+function hostAllowed(request: import("node:http").IncomingMessage, configuredHostname?: string): boolean {
   const hostname = hostOf(request.headers.host);
   if (!hostname) return false;
   if (hostname === "localhost" || isLoopback(hostname)) return true;
-  return hostname === bareIp(request.socket.localAddress).toLowerCase();
+  return hostname === bareIp(request.socket.localAddress).toLowerCase()
+    || hostname === configuredHostname?.toLowerCase();
 }
 
 // State-changing POSTs must come from pages this server served: browsers send
@@ -164,7 +166,7 @@ function sameSitePost(request: import("node:http").IncomingMessage): boolean {
 }
 
 /** Full hosted server: login UI + bearer-protected streamable HTTP MCP endpoint. */
-export function createHostedServer({ token, fetchImpl, env = process.env }: HostedServerOptions): Server {
+export function createHostedServer({ token, hostname, fetchImpl, env = process.env }: HostedServerOptions): Server {
   // Post-login pages are shown once via a redirect, so refresh never re-posts the password form.
   const flash = new Map<string, string>();
   if (!/^[\x21-\x7e]{24,}$/.test(token)) {
@@ -221,7 +223,7 @@ export function createHostedServer({ token, fetchImpl, env = process.env }: Host
       // Splitwise account could log in, read the shared bearer, see account
       // details, or disconnect the operator's account. Remote operators reach
       // it through an SSH tunnel (which presents as loopback).
-      if (!operatorAccess(request) || !hostAllowed(request)) {
+      if (!operatorAccess(request) || !hostAllowed(request, hostname)) {
         response.writeHead(403).end();
         return;
       }

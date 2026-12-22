@@ -26,8 +26,8 @@ function mockFetch(behavior: { loginOk?: boolean } = {}) {
   };
 }
 
-async function startServer(options: { fetchImpl?: typeof fetch; env: NodeJS.ProcessEnv }) {
-  const server = createHostedServer({ token: TOKEN, fetchImpl: options.fetchImpl, env: options.env });
+async function startServer(options: { fetchImpl?: typeof fetch; env: NodeJS.ProcessEnv; hostname?: string }) {
+  const server = createHostedServer({ token: TOKEN, ...options });
   await new Promise<void>(resolve => { server.listen(0, "127.0.0.1", resolve); });
   const addr = server.address();
   assert.ok(addr && typeof addr === "object");
@@ -40,6 +40,18 @@ async function startServer(options: { fetchImpl?: typeof fetch; env: NodeJS.Proc
 
 function freshEnv(dir: string): NodeJS.ProcessEnv {
   return { SPLITWISE_CREDENTIALS_FILE: join(dir, "credentials.json") };
+}
+
+// undici sets Host from the URL, so use a raw request to control it.
+function rawStatus(port: number, method: string, path: string, host: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest({ port, host: "127.0.0.1", method, path, headers: { Host: host } }, res => {
+      res.resume();
+      res.on("end", () => resolve(res.statusCode ?? 0));
+    });
+    request.on("error", reject);
+    request.end();
+  });
 }
 
 test("login page is served when logged out, /mcp reports no account", async () => {
@@ -252,19 +264,20 @@ test("pages served to a foreign Host header (DNS rebinding) are rejected", async
   const env = freshEnv(dir);
   const { base, close } = await startServer({ fetchImpl: mockFetch() as typeof fetch, env });
   const port = Number(new URL(base).port);
-  // undici always sets Host from the URL, so use a raw request to control it
-  const rawStatus = (method: string, path: string, host: string) => new Promise<number>((resolve, reject) => {
-    const request = httpRequest({ port, host: "127.0.0.1", method, path, headers: { Host: host } }, res => {
-      res.resume();
-      res.on("end", () => resolve(res.statusCode ?? 0));
-    });
-    request.on("error", reject);
-    request.end();
-  });
   try {
-    assert.equal(await rawStatus("GET", "/", "evil.example"), 403);
-    assert.equal(await rawStatus("POST", "/login", "evil.example"), 403);
+    assert.equal(await rawStatus(port, "GET", "/", "evil.example"), 403);
+    assert.equal(await rawStatus(port, "POST", "/login", "evil.example"), 403);
     assert.ok(!existsSync(env.SPLITWISE_CREDENTIALS_FILE as string));
+  } finally { await close(); }
+});
+
+test("the login page accepts the configured hostname but rejects a foreign hostname", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sw-hosted-"));
+  const { base, close } = await startServer({ env: freshEnv(dir), hostname: "MyServer" });
+  const port = Number(new URL(base).port);
+  try {
+    assert.equal(await rawStatus(port, "GET", "/", `myserver:${port}`), 200);
+    assert.equal(await rawStatus(port, "GET", "/", `myserver.evil.example:${port}`), 403);
   } finally { await close(); }
 });
 
