@@ -101,7 +101,9 @@ export function connectedPage(info: ConnectInfo): string {
     <div><span class="ok">Connected</span> as ${esc(info.name)} (${esc(info.email)})</div>
     <h2>Option A — point agents at this server</h2>
     <pre><code id="mcpcfg">${esc(mcpConfig(info))}</code><button class="copy" onclick="copy('mcpcfg', this)">copy</button></pre>
-    <div class="note">Streamable HTTP MCP endpoint, live now. Keep the bearer token secret — it is full access.</div>
+    <div class="note">Streamable HTTP MCP endpoint, live now. Keep the bearer token secret — it is full access.
+    The URL above uses the address you opened in your browser — if your agents run on other machines or in the
+    cloud, replace the host with the address they use to reach this server.</div>
     <h2>Option B — let agents run their own local server</h2>
     <pre><code id="envvars">${esc(envVars(info))}</code><button class="copy" onclick="copy('envvars', this)">copy</button></pre>
     <div class="note">Same account as environment variables for a locally-run splitwise-mcp (stdio).</div>
