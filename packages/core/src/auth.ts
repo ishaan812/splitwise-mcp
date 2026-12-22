@@ -143,6 +143,9 @@ export async function confirmLoginLink(link: string, fetchImpl: typeof fetch = f
   if (url.protocol !== "https:" || !/^(www|secure)\.splitwise\.com$/.test(url.hostname) || !url.pathname.startsWith("/m/")) {
     throw new SplitwiseError("INVALID_INPUT", "Paste the https://www.splitwise.com/m/... link from Splitwise's confirmation email.");
   }
+  // Drop app hints like ?platform=ios so the server confirms through the plain web page.
+  url.search = "";
+  url.hash = "";
   const request = (init: RequestInit) =>
     fetchImpl(url.href, { redirect: "manual", signal: AbortSignal.timeout(15_000), ...init }).catch(() => {
       throw new SplitwiseError("NETWORK_ERROR", "Could not reach Splitwise.");

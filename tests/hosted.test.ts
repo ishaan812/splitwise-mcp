@@ -440,7 +440,7 @@ test("a pasted confirmation link is confirmed from the server before the passwor
   const fetchImpl = ((input: unknown, init?: { method?: string; body?: string; headers?: Record<string, string> }) => {
     const url = new URL(String(input));
     if (url.hostname === "www.splitwise.com") {
-      calls.push(`${init?.method ?? "GET"} ${url.pathname}`);
+      calls.push(`${init?.method ?? "GET"} ${url.pathname}${url.search}`);
       if ((init?.method ?? "GET") === "GET") {
         return Promise.resolve(new Response('<form><input type="hidden" name="authenticity_token" value="tok123" /></form>',
           { headers: { "Set-Cookie": "_session=abc; path=/; HttpOnly" } }));
