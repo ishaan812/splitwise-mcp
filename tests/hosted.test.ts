@@ -426,6 +426,12 @@ test("a UI password opens the console to remote browsers behind Basic auth and u
     });
     assert.equal(await hosted("splitwise.example.test"), 200);
     assert.equal(await hosted("evil.example.test"), 403);
+
+    // A Host-rewriting proxy forwards a backend Host, but the browser Origin is the public URL.
+    const proxied = await fetch(`${base}/logout`, {
+      method: "POST", headers: { ...basic(uiPassword), Origin: "https://splitwise.example.test" },
+    });
+    assert.equal(proxied.status, 200);
   } finally { await close(); }
 });
 
@@ -433,4 +439,5 @@ test("a short UI password or a non-http public URL is rejected at startup", () =
   assert.throws(() => createHostedServer({ token: TOKEN, uiPassword: "short" }), /SPLITWISE_MCP_UI_PASSWORD/);
   assert.throws(() => createHostedServer({ token: TOKEN, uiPassword: TOKEN }), /SPLITWISE_MCP_UI_PASSWORD/);
   assert.throws(() => createHostedServer({ token: TOKEN, publicUrl: "ftp://x" }), /SPLITWISE_MCP_PUBLIC_URL/);
+  assert.throws(() => createHostedServer({ token: TOKEN, publicUrl: "https://x.test/splitwise" }), /SPLITWISE_MCP_PUBLIC_URL/);
 });

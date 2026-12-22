@@ -167,12 +167,13 @@ function checkUiPassword(password: string, authorization: string | undefined): b
 // State-changing POSTs must come from pages this server served: browsers send
 // Origin on form posts, so a cross-site form (CSRF) is rejected even though
 // its Host header names this server.
-function sameSitePost(request: import("node:http").IncomingMessage): boolean {
+function sameSitePost(request: import("node:http").IncomingMessage, publicHost?: string): boolean {
   if (request.headers["sec-fetch-site"] === "cross-site") return false;
   const origin = request.headers.origin;
   if (!origin) return true;
   try {
-    return hostOf(new URL(origin).host) === hostOf(request.headers.host);
+    const originHost = hostOf(new URL(origin).host);
+    return originHost === hostOf(request.headers.host) || (publicHost !== undefined && originHost === publicHost);
   } catch {
     return false;
   }
@@ -193,8 +194,8 @@ export function createHostedServer({
   let base: URL | undefined;
   if (publicUrl !== undefined) {
     try { base = new URL(publicUrl); } catch { /* rejected below */ }
-    if (!base || !["http:", "https:"].includes(base.protocol)) {
-      throw new SplitwiseError("INVALID_INPUT", "SPLITWISE_MCP_PUBLIC_URL must be an http(s) URL.");
+    if (!base || !["http:", "https:"].includes(base.protocol) || base.pathname !== "/" || base.search || base.hash) {
+      throw new SplitwiseError("INVALID_INPUT", "SPLITWISE_MCP_PUBLIC_URL must be an http(s) origin without a path, e.g. https://splitwise.example.com.");
     }
   }
   const publicHost = base?.hostname.toLowerCase();
@@ -264,7 +265,7 @@ export function createHostedServer({
         response.writeHead(403).end();
         return;
       }
-      if (request.method === "POST" && !sameSitePost(request)) {
+      if (request.method === "POST" && !sameSitePost(request, publicHost)) {
         response.writeHead(403).end();
         return;
       }
@@ -296,7 +297,7 @@ export function createHostedServer({
         const id = randomBytes(16).toString("hex");
         flash.set(id, connectedPage({
           name, email: me.email ?? email,
-          mcpUrl: base ? new URL("mcp", base.href.endsWith("/") ? base.href : `${base.href}/`).href : `http://${host}/mcp`,
+          mcpUrl: base ? `${base.origin}/mcp` : `http://${host}/mcp`,
           bearerToken: token,
           oauthToken: pair.token, oauthSecret: pair.tokenSecret,
         }));
