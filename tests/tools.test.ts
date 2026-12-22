@@ -4,17 +4,18 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { SplitwiseClient } from "@splitwise-mcp/core";
+import type { Expense } from "@splitwise-mcp/core";
 import { createServer, createToolset } from "@splitwise-mcp/server";
 import { createHttpMcpServer } from "../packages/mcp/src/http.js";
 import { expense, friend, group, me } from "./fixtures.js";
 
-function setup(readOnly = false) {
+function setup(readOnly = false, created: Expense = expense) {
   const calls: { path: string; query: URLSearchParams; method?: string; payload?: unknown }[] = [];
   const responses: Record<string, object> = {
     get_current_user: { user: me }, get_groups: { groups: [group] },
     "get_group/3": { group }, get_friends: { friends: [friend] },
     get_expenses: { expenses: [expense] }, "get_expense/30": { expense },
-    create_expense: { expenses: [expense], errors: {} }, "update_expense/30": { expenses: [expense] },
+    create_expense: { expenses: [created], errors: {} }, "update_expense/30": { expenses: [expense] },
     "delete_expense/30": { success: false, errors: { expense: ["already deleted"] } },
     create_comment: { comment: { id: 50, relation_id: 30, content: "Nice" } },
   };
@@ -28,6 +29,7 @@ function setup(readOnly = false) {
 }
 
 const create = { group: "Housemates", description: "Tea", cost: "3.01", currency_code: "usd", split: { method: "equal" } };
+const settlement = { from: "me", to: "Grace", amount: "1.25", currency_code: "USD" };
 
 test("create previews group split by name, writes flattened shares and detects duplicates", async () => {
   const { tools, calls } = setup();
@@ -52,6 +54,7 @@ test("validate write previews and block all actual writes in read-only mode", as
   const writes = [
     [tools.create_expense, create], [tools.update_expense, { expense_id: 30, description: "Lunch" }],
     [tools.delete_expense, { expense_id: 30 }], [tools.add_comment, { expense_id: 30, content: "Nice" }],
+    [tools.settle_up, { ...settlement, dry_run: false }],
   ] as const;
   for (const [tool, input] of writes) {
     const rejected = await tool.invoke(input);
@@ -89,14 +92,53 @@ test("metadata updates are partial and split replacements preserve existing paid
   });
 });
 
-test("settlement is preview-only, and delete reports API rejection even with HTTP 200", async () => {
+test("settlement previews by default without a write", async () => {
   const { tools, calls } = setup();
-  const args = { from: "me", to: "Grace", amount: "1.25", currency_code: "USD" };
-  const result = await tools.settle_up.invoke(args);
-  assert.equal(result.ok && (result.data as { can_write: boolean }).can_write, false);
-  const forbidden = await tools.settle_up.invoke({ ...args, dry_run: false });
-  assert.equal(!forbidden.ok && forbidden.error.code, "UNSUPPORTED");
+  const result = await tools.settle_up.invoke(settlement);
+  assert.deepEqual(result.ok && result.data, {
+    dry_run: true, group_id: null, from: { id: 11, name: "Ada Lovelace" },
+    to: { id: 22, name: "Grace Hopper" }, amount: "1.25", currency_code: "USD", can_write: true,
+  });
   assert.ok(calls.every(call => call.method === "GET"));
+});
+
+test("settlement posts a payment expense with directional shares and uses the create duplicate guard", async () => {
+  const { tools, calls } = setup(false, { ...expense, id: 31, payment: true });
+  const args = { ...settlement, from: "Grace", to: "me", group: "Housemates", amount: "2.5", dry_run: false, idempotency_key: "payment-1" };
+  const result = await tools.settle_up.invoke(args);
+  assert.deepEqual(result.ok && result.data, {
+    dry_run: false, expense_id: 31, group_id: 3, from: { id: 22, name: "Grace Hopper" },
+    to: { id: 11, name: "Ada Lovelace" }, amount: "2.50", currency_code: "USD", payment: true,
+  });
+  const duplicate = await tools.settle_up.invoke({ ...args, from: 22, to: 11, group: 3, amount: "2.50" });
+  assert.equal(!duplicate.ok && duplicate.error.code, "DUPLICATE_CREATE");
+  const conflict = await tools.settle_up.invoke({ ...args, amount: "2.51" });
+  assert.equal(!conflict.ok && conflict.error.code, "IDEMPOTENCY_CONFLICT");
+  const posts = calls.filter(call => call.method === "POST");
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].path, "create_expense");
+  assert.deepEqual(posts[0].payload, {
+    group_id: 3, description: "Payment", cost: "2.50", currency_code: "USD", payment: true,
+    users__0__user_id: 11, users__0__paid_share: "0.00", users__0__owed_share: "2.50",
+    users__1__user_id: 22, users__1__paid_share: "2.50", users__1__owed_share: "0.00",
+  });
+});
+
+test("settlement reports an unconfirmed payment with the new expense ID and does not allow an identical retry", async () => {
+  const { tools, calls } = setup(false, { ...expense, group_id: null, payment: false });
+  const args = { ...settlement, dry_run: false };
+  const result = await tools.settle_up.invoke(args);
+  assert.equal(!result.ok && result.error.code, "INVALID_RESPONSE");
+  assert.deepEqual(!result.ok && result.error.details, { expense_id: 30 });
+  const duplicate = await tools.settle_up.invoke({ ...args, group: 0 });
+  assert.equal(!duplicate.ok && duplicate.error.code, "DUPLICATE_CREATE");
+  const posts = calls.filter(call => call.method === "POST");
+  assert.equal(posts.length, 1);
+  assert.equal((posts[0].payload as { group_id: number }).group_id, 0);
+});
+
+test("delete reports API rejection even with HTTP 200", async () => {
+  const { tools } = setup();
   const deletion = await tools.delete_expense.invoke({ expense_id: 30 });
   assert.equal(!deletion.ok && deletion.error.message, "already deleted");
 });
@@ -112,6 +154,7 @@ test("MCP lists all capabilities and returns readable and structured results", a
     const { tools: listed } = await client.listTools();
     assert.equal(listed.length, 13);
     assert.equal(listed.find(tool => tool.name === "list_expenses")?.inputSchema.properties?.dated_after !== undefined, true);
+    assert.equal(listed.find(tool => tool.name === "settle_up")?.annotations?.readOnlyHint, false);
     const result = await client.callTool({ name: "whoami" });
     assert.deepEqual(result.structuredContent, {
       ok: true, summary: "Connected to Splitwise as Ada Lovelace.", data: { id: 11, name: "Ada Lovelace" },

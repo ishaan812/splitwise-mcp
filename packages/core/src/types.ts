@@ -84,4 +84,4 @@ export interface ExpenseFields {
 export type ShareField = `users__${number}__${"user_id" | "paid_share" | "owed_share"}`;
 export type ShareFields = Partial<Record<ShareField, string | number>>;
 export type ExpensePatch = ExpenseFields & ShareFields & { group_id?: number; cost?: string };
-export type NewExpense = ExpensePatch & { group_id: number; cost: string; description: string };
+export type NewExpense = ExpensePatch & { group_id: number; cost: string; description: string; payment?: boolean };

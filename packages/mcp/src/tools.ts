@@ -14,6 +14,7 @@ const dayOrInstant = z.union([z.iso.date(), z.iso.datetime({ offset: true })])
 const money = z.string().regex(/^\d{1,18}(\.\d{1,2})?$/);
 const currency = z.string().regex(/^[a-zA-Z]{3}$/).transform(value => value.toUpperCase());
 const preview = z.boolean().default(false).describe("Validate and preview without writing to Splitwise.");
+const idempotencyKey = z.string().trim().min(1).max(128).optional();
 const expenseFields = {
   description: z.string().trim().min(1).max(255),
   details: z.string().max(5000).nullable(),
@@ -188,7 +189,7 @@ export function createToolset(client: SplitwiseClient) {
         description: expenseFields.description, currency_code: currency,
         details: expenseFields.details.optional(), date: dayOrInstant.optional(), category_id: id.optional(),
         cost: money, group: groupRef.default(0), split: splitSchema,
-        dry_run: preview, idempotency_key: z.string().trim().min(1).max(128).optional(),
+        dry_run: preview, idempotency_key: idempotencyKey,
       }), async ({ cost, group, split, dry_run, idempotency_key, ...fields }) => {
         if (!dry_run) client.assertWritable();
         const amount = requireExpenseCost(cost);
@@ -234,28 +235,44 @@ export function createToolset(client: SplitwiseClient) {
         await client.deleteExpense(expense_id);
         return success(`Deleted expense #${expense_id}.`, { expense_id });
       }, "destructive"),
-    settle_up: define("Preview a proposed settlement. The official Splitwise API cannot record or send a payment; use the app to settle.",
+    settle_up: define("Record a payment already made; this does not transfer money. Defaults to a preview. Set dry_run to false to record it.",
       z.strictObject({
         group: groupRef.optional(), from: ref, to: ref, amount: money, currency_code: currency,
-        dry_run: z.boolean().default(true),
-      }), async ({ group, from, to, amount, currency_code, dry_run }) => {
-        if (!dry_run) {
-          throw new SplitwiseError("UNSUPPORTED", "The official Splitwise API has no documented settlement write. Record or send payment in the Splitwise app.");
-        }
+        dry_run: z.boolean().default(true), idempotency_key: idempotencyKey,
+      }), async ({ group, from, to, amount, currency_code, dry_run, idempotency_key }) => {
+        if (!dry_run) client.assertWritable();
         const cost = requireExpenseCost(amount);
-        const [me, scope] = await Promise.all([
+        const group_id = group === undefined ? 0 : await getGroupId(group);
+        const [me, members] = await Promise.all([
           client.currentUser(),
-          group === undefined ? client.listFriends() : getGroup(group),
+          group_id === 0 ? client.listFriends() : client.getGroup(group_id).then(value => value.members),
         ]);
-        const people = Array.isArray(scope) ? [me, ...scope] : scope.members;
+        const people = group_id === 0 ? [me, ...members] : members;
         const payer = resolveParticipant(from, people, me);
         const recipient = resolveParticipant(to, people, me);
         if (payer.id === recipient.id) throw new SplitwiseError("INVALID_INPUT", "Choose two different people.");
-        return success(`Proposed: ${displayName(payer)} pays ${displayName(recipient)} ${cost} ${currency_code}. Verify the balance and settle in Splitwise; nothing was written.`, {
-          dry_run, group_id: Array.isArray(scope) ? null : scope.id, from: personView(payer),
-          to: personView(recipient), amount: cost, currency_code, can_write: false,
+        const parties = { from: personView(payer), to: personView(recipient), amount: cost, currency_code };
+        if (dry_run) {
+          return success(`Would record ${displayName(payer)} paying ${displayName(recipient)} ${cost} ${currency_code}. Nothing was written.`, {
+            dry_run, group_id: group === undefined ? null : group_id, ...parties, can_write: !client.readOnly,
+          });
+        }
+        const value = await client.createExpense({
+          group_id, description: "Payment", cost, currency_code, payment: true,
+          ...shareFields([
+            { user_id: payer.id, paid_share: cost, owed_share: "0.00" },
+            { user_id: recipient.id, paid_share: "0.00", owed_share: cost },
+          ]),
+        }, idempotency_key);
+        if (value.payment !== true) {
+          throw new SplitwiseError("INVALID_RESPONSE", `Splitwise created expense #${value.id} but did not confirm it was recorded as a payment. Check Splitwise before retrying.`, {
+            details: { expense_id: value.id },
+          });
+        }
+        return success(`Recorded payment #${value.id}: ${displayName(payer)} paid ${displayName(recipient)} ${cost} ${currency_code}.`, {
+          dry_run, expense_id: value.id, group_id, ...parties, payment: true,
         });
-      }),
+      }, "write"),
     add_comment: define("Add a comment to an expense by ID.",
       z.strictObject({ expense_id: id, content: z.string().trim().min(1).max(5000), dry_run: preview }),
       async ({ expense_id, content, dry_run }) => {

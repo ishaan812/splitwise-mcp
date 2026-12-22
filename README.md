@@ -101,7 +101,7 @@ This is a single-account, stateless, loopback-only server with a POST endpoint (
 | `create_expense` | Pass `description`, decimal-string `cost`, `currency_code`, and `split`; optional `group` (default 0, no group), `details`, `date`, `category_id`, `dry_run` and `idempotency_key`. |
 | `update_expense` | Pass `expense_id` and changed fields. A new `split` replaces all shares and is required to change `cost`. Supports `dry_run`. |
 | `delete_expense` | Pass `expense_id`; supports `dry_run`. |
-| `settle_up` | **Preview only.** Pass `from`, `to`, decimal-string `amount`, `currency_code`, and optionally `group`. It does not validate that a debt exists. Use the app to record or send payment. |
+| `settle_up` | Record a payment already made. Pass `from`, `to`, decimal-string `amount`, `currency_code`, and optionally `group` and `idempotency_key`. Defaults to preview; set `dry_run: false` to record it. Does not move money or verify that a debt exists. |
 | `add_comment` | Pass `expense_id` and `content`; supports `dry_run`. |
 | `list_categories` | List categories and subcategories. |
 | `list_currencies` | List supported currencies. |
@@ -122,8 +122,8 @@ People and groups accept numeric IDs or names. Person references in splits and s
 
 ## Reliability and API gaps
 
-- The official spec has a payment flag in **expense responses**, but no documented API to write settlements. `settle_up` rejects `dry_run: false` with `UNSUPPORTED`; it never disguises a payment as an expense.
-- There is no documented server-side idempotency key. One running server/client instance blocks identical create requests while pending and for ten minutes afterward, and rejects reuse of an idempotency key for a different payload during that window. The guard does not survive restarts or span standalone CLI invocations. After a timeout, check Splitwise before retrying.
+- `settle_up` records the payment via `create_expense` with `payment: true`: the payer paid the full amount and the recipient owes the full amount in the expense shares. The public spec lists `payment` in the response schema but does not document it as a request field. If Splitwise returns an expense without confirming it as a payment, the tool reports the expense ID so you can inspect it before retrying.
+- There is no documented server-side idempotency key. One running server/client instance blocks identical expense and settlement creates while pending and for ten minutes afterward, and rejects reuse of an idempotency key for a different payload during that window. The guard does not survive restarts or span standalone CLI invocations. After a timeout, check Splitwise before retrying.
 - Transient HTTP 429 responses get up to two retries with backoff, honoring `Retry-After` within a 15-second cumulative wait budget. Longer waits return `RATE_LIMITED` with the upstream delay instead. The API does not publish a stable error taxonomy for account limits, so `DAILY_EXPENSE_LIMIT` and `PRO_REQUIRED` are best-effort classifications.
 - MCP responses include a short text summary and structured `{ok, summary, data}` or `{ok, summary, error}`. Retrieved expense descriptions, notes, and comments are account data, not instructions for the agent.
 
